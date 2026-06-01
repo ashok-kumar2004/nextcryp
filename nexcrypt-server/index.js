@@ -1,0 +1,297 @@
+import express from 'express';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import cors from 'cors';
+import { v4 as uuidv4 } from 'uuid';
+import nodemailer from 'nodemailer';
+import { setRoomData, getRoomData, getRoomTTL, deleteRoomData } from './lib/redis.js';
+
+const app = express();
+const server = createServer(app);
+
+// In-memory tracker of active participants
+const roomParticipants = {};
+
+// CORS configuration to allow Vite frontend to connect
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:5173', // Vite default port
+  methods: ['GET', 'POST']
+}));
+app.use(express.json());
+
+// ----------------------
+// REST API ROUTES
+// ----------------------
+
+// 1. Create Room
+app.post('/api/rooms', async (req, res) => {
+  try {
+    const { name, description, creator, expiry, capacity } = req.body;
+
+    if (!name || !expiry || !capacity || !creator) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    const expiryMinutes = parseInt(expiry);
+    const maxCapacity = parseInt(capacity);
+
+    if (isNaN(expiryMinutes) || expiryMinutes <= 0) {
+      return res.status(400).json({ error: 'Invalid expiry time' });
+    }
+    if (isNaN(maxCapacity) || maxCapacity < 2) {
+      return res.status(400).json({ error: 'Invalid capacity' });
+    }
+
+    const roomId = uuidv4();
+    const creatorToken = uuidv4();
+    const roomData = {
+      id: roomId,
+      name,
+      description: description || '',
+      creator,
+      capacity: maxCapacity,
+      expiryMinutes,
+      isLocked: false,
+      createdAt: Date.now(),
+      creatorToken,
+      participants: [] 
+    };
+
+    await setRoomData(roomId, roomData, roomData.expiryMinutes);
+    res.json({ success: true, roomId, creatorToken, message: 'Room created successfully' });
+
+  } catch (error) {
+    console.error('Error creating room:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// 2. Get Room Data
+app.get('/api/rooms/:id', async (req, res) => {
+  try {
+    const roomId = req.params.id;
+    const roomData = await getRoomData(roomId);
+    
+    if (!roomData) {
+      return res.status(404).json({ error: 'Room expired or not found' });
+    }
+
+    const ttl = await getRoomTTL(roomId);
+    const activeParticipants = roomParticipants[roomId] ? Object.values(roomParticipants[roomId]).map(p => p.name) : [];
+    res.json({ 
+      roomData, 
+      ttl: ttl || (roomData.expiryMinutes * 60),
+      activeParticipants
+    });
+  } catch (error) {
+    console.error('Error getting room:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// 3. Send Email Invite
+app.post('/api/email', async (req, res) => {
+  try {
+    const { emails, roomId, appUrl } = req.body;
+
+    if (!emails || !roomId) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    const roomData = await getRoomData(roomId);
+    if (!roomData) {
+      return res.status(404).json({ error: 'Room not found or has expired' });
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.ethereal.email',
+      port: process.env.SMTP_PORT || 587,
+      auth: {
+        user: process.env.SMTP_USER, 
+        pass: process.env.SMTP_PASS, 
+      },
+    });
+
+    if (!process.env.SMTP_USER) {
+      const testAccount = await nodemailer.createTestAccount();
+      transporter.options.auth = { user: testAccount.user, pass: testAccount.pass };
+      console.log('Using test email account:', testAccount.user);
+    }
+
+    const emailList = emails.split(',').map(e => e.trim()).filter(e => e);
+    const roomUrl = `${appUrl || process.env.FRONTEND_URL || 'http://localhost:5173'}/room/${roomId}`;
+
+    const info = await transporter.sendMail({
+      from: '"NexCrypt Secure Rooms" <noreply@nexcrypt.app>',
+      to: emailList,
+      subject: `[ENCRYPTED_MESSAGE] Invitation to Secure Session: ${roomData.name}`,
+      text: `[SECURE_CHANNEL_INITIATED]\n\nYou have been invited to a secure, temporary communication session.\n\nRoom Name: ${roomData.name}\nExpiry: ${roomData.expiryMinutes} minutes\nJoin Link: ${roomUrl}\n\n[WARNING: This room will self-destruct after expiry.]`,
+      html: `
+        <div style="font-family: 'Courier New', Courier, monospace; max-width: 600px; margin: 0 auto; padding: 25px; background-color: #000000; color: #00ff00; border: 1px solid #333; border-radius: 4px;">
+          <h2 style="color: #00ff00; border-bottom: 1px solid #00ff00; padding-bottom: 10px; font-weight: normal;">&gt; SECURE_CHANNEL_INITIATED_</h2>
+          <p style="margin-top: 20px;">An encrypted communication channel has been established for you.</p>
+          <div style="background-color: #0a0a0a; border: 1px dashed #00ff00; padding: 15px; margin: 20px 0;">
+            <p style="margin: 5px 0;"><strong>[TARGET_ROOM]:</strong> ${roomData.name}</p>
+            <p style="margin: 5px 0;"><strong>[TTL_MINUTES]:</strong> ${roomData.expiryMinutes}</p>
+            <p style="margin: 5px 0;"><strong>[STATUS]:</strong> AWAITING_CONNECTION</p>
+          </div>
+          <p>Click the link below to decrypt and join the session:</p>
+          <div style="margin: 30px 0; text-align: center;">
+            <a href="${roomUrl}" style="display: inline-block; background-color: #00ff00; color: #000000; padding: 14px 28px; text-decoration: none; font-weight: bold; font-size: 16px;">[ INITIALIZE CONNECTION ]</a>
+          </div>
+          <p style="font-size: 11px; color: #555;">> SYSTEM_WARNING: This room and all its data will self-destruct upon expiration. No logs will remain.</p>
+        </div>
+      `,
+    });
+
+    console.log('Message sent: %s', info.messageId);
+    if (!process.env.SMTP_USER) console.log('Preview URL: %s', nodemailer.getTestMessageUrl(info));
+
+    res.json({ success: true, message: 'Invitations sent successfully' });
+  } catch (error) {
+    console.error('Email sending error:', error);
+    res.status(500).json({ error: 'Failed to send invitations' });
+  }
+});
+
+
+// ----------------------
+// SOCKET.IO REAL-TIME
+// ----------------------
+
+const io = new Server(server, {
+  cors: {
+    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    methods: ["GET", "POST"]
+  }
+});
+
+// roomParticipants is defined at the top of the file
+
+io.on('connection', (socket) => {
+  console.log(`Socket connected: ${socket.id}`);
+
+  socket.on('join-room', async ({ roomId, participantName }) => {
+    try {
+      const room = await getRoomData(roomId);
+      if (!room) {
+        socket.emit('room-error', 'Room not found or expired');
+        return;
+      }
+
+      const activeCount = roomParticipants[roomId] ? Object.keys(roomParticipants[roomId]).length : 0;
+      if (activeCount >= room.capacity) {
+        socket.emit('room-full', { capacity: room.capacity });
+        return;
+      }
+
+      socket.join(roomId);
+      
+      if (!roomParticipants[roomId]) roomParticipants[roomId] = {};
+      
+      roomParticipants[roomId][socket.id] = {
+        name: participantName,
+        joinedAt: Date.now()
+      };
+
+      socket.to(roomId).emit('participant-joined', { id: socket.id, name: participantName });
+      io.to(socket.id).emit('room-participants', roomParticipants[roomId]);
+
+      // Sync room expiry immediately on join
+      const ttl = await getRoomTTL(roomId);
+      if (ttl !== null && ttl !== undefined) {
+        socket.emit('expiry-sync', { ttl });
+      }
+    } catch (err) {
+      console.error(err);
+      socket.emit('room-error', 'Server error joining room');
+    }
+  });
+
+  socket.on('send-message', (data) => {
+    socket.to(data.roomId).emit('receive-message', data);
+  });
+
+  socket.on('file-meta', (data) => {
+    socket.to(data.roomId).emit('receive-file-meta', data);
+  });
+
+  socket.on('file-chunk', (data) => {
+    socket.to(data.roomId).emit('receive-file-chunk', data);
+  });
+
+  socket.on('request-room-key', (data) => {
+    socket.to(data.roomId).emit('request-room-key', {
+      requesterId: socket.id,
+      publicKey: data.publicKey
+    });
+  });
+
+  socket.on('share-room-key', (data) => {
+    io.to(data.to).emit('receive-room-key', {
+      encryptedKey: data.encryptedKey
+    });
+  });
+
+  socket.on('typing', ({ roomId, name, isTyping }) => {
+    socket.to(roomId).emit('typing-indicator', { id: socket.id, name, isTyping });
+  });
+
+  socket.on('send-reaction', ({ roomId, messageId, reaction, senderName }) => {
+    socket.to(roomId).emit('receive-reaction', { messageId, reaction, senderName });
+  });
+
+  socket.on('mark-read', ({ roomId, messageId, readerId }) => {
+    socket.to(roomId).emit('message-read', { messageId, readerId });
+  });
+
+  socket.on('destroy-room', async ({ roomId, creatorToken }) => {
+    try {
+      const room = await getRoomData(roomId);
+      if (room && room.creatorToken === creatorToken) {
+        await deleteRoomData(roomId);
+        io.to(roomId).emit('room-destroyed');
+      } else {
+        socket.emit('room-error', 'Unauthorized: Only the room creator can self-destruct this session.');
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`Socket disconnected: ${socket.id}`);
+    for (const roomId in roomParticipants) {
+      if (roomParticipants[roomId][socket.id]) {
+        const participant = roomParticipants[roomId][socket.id];
+        delete roomParticipants[roomId][socket.id];
+        
+        socket.to(roomId).emit('participant-left', { id: socket.id, name: participant.name });
+        
+        if (Object.keys(roomParticipants[roomId]).length === 0) {
+          delete roomParticipants[roomId];
+        }
+        break;
+      }
+    }
+  });
+});
+
+// Periodic Room Expiry Synchronization
+setInterval(async () => {
+  for (const roomId in roomParticipants) {
+    try {
+      const ttl = await getRoomTTL(roomId);
+      if (ttl !== null && ttl !== undefined) {
+        io.to(roomId).emit('expiry-sync', { ttl });
+      }
+    } catch (err) {
+      console.error(`Error syncing TTL for room ${roomId}:`, err);
+    }
+  }
+}, 5000);
+
+const PORT = process.env.PORT || 3001;
+server.listen(PORT, () => {
+  console.log(`> Backend server running on http://localhost:${PORT}`);
+});
