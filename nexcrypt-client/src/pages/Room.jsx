@@ -111,6 +111,17 @@ export default function Room() {
   const handleJoin = (e) => {
     e.preventDefault();
     if (!guestName.trim()) return;
+
+    try {
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(err => {
+          console.warn("Fullscreen request failed or blocked:", err);
+        });
+      }
+    } catch (err) {
+      console.warn("Fullscreen error:", err);
+    }
+
     setHasJoined(true);
   };
 

@@ -11,6 +11,7 @@ const server = createServer(app);
 
 // In-memory tracker of active participants
 const roomParticipants = {};
+const roomVideoParticipants = {};
 
 // CORS configuration to allow Vite frontend to connect
 app.use(cors({
@@ -220,6 +221,10 @@ io.on('connection', (socket) => {
     socket.to(data.roomId).emit('receive-file-chunk', data);
   });
 
+  socket.on('delete-message', (data) => {
+    socket.to(data.roomId).emit('message-deleted', data);
+  });
+
   socket.on('request-room-key', (data) => {
     socket.to(data.roomId).emit('request-room-key', {
       requesterId: socket.id,
@@ -259,6 +264,71 @@ io.on('connection', (socket) => {
     }
   });
 
+  // WebRTC Video Conferencing Signaling
+  socket.on('join-video', ({ roomId, participantName, mediaState }) => {
+    try {
+      if (!roomVideoParticipants[roomId]) roomVideoParticipants[roomId] = {};
+      
+      roomVideoParticipants[roomId][socket.id] = {
+        id: socket.id,
+        name: participantName,
+        mediaState: mediaState || { isMuted: false, isCameraOff: false, isScreenSharing: false }
+      };
+
+      console.log(`[WebRTC] Socket ${socket.id} (${participantName}) joined video in room ${roomId}`);
+
+      // Get list of other participants currently in the video call
+      const otherPeers = Object.values(roomVideoParticipants[roomId]).filter(p => p.id !== socket.id);
+      
+      // Send list to joining user
+      socket.emit('video-participants-list', otherPeers);
+      
+      // Notify other users that this participant joined the video call
+      socket.to(roomId).emit('video-participant-joined', {
+        id: socket.id,
+        name: participantName,
+        mediaState: mediaState || { isMuted: false, isCameraOff: false, isScreenSharing: false }
+      });
+    } catch (err) {
+      console.error('Error joining WebRTC video call:', err);
+    }
+  });
+
+  socket.on('video-signal', ({ to, signal }) => {
+    // Relay SDP / ICE candidate to the specific peer
+    console.log(`[WebRTC] Relaying signal from ${socket.id} to ${to}. Has SDP: ${!!signal.sdp}, Has Candidate: ${!!signal.candidate}`);
+    io.to(to).emit('video-signal', { from: socket.id, signal });
+  });
+
+  socket.on('video-media-state', ({ roomId, mediaState }) => {
+    try {
+      if (roomVideoParticipants[roomId] && roomVideoParticipants[roomId][socket.id]) {
+        roomVideoParticipants[roomId][socket.id].mediaState = mediaState;
+        socket.to(roomId).emit('video-media-state', {
+          from: socket.id,
+          mediaState
+        });
+      }
+    } catch (err) {
+      console.error('Error updating media state:', err);
+    }
+  });
+
+  socket.on('leave-video', ({ roomId }) => {
+    try {
+      if (roomVideoParticipants[roomId] && roomVideoParticipants[roomId][socket.id]) {
+        delete roomVideoParticipants[roomId][socket.id];
+        console.log(`[WebRTC] Socket ${socket.id} left video in room ${roomId}`);
+        socket.to(roomId).emit('video-participant-left', { id: socket.id });
+        if (Object.keys(roomVideoParticipants[roomId]).length === 0) {
+          delete roomVideoParticipants[roomId];
+        }
+      }
+    } catch (err) {
+      console.error('Error leaving WebRTC video call:', err);
+    }
+  });
+
   socket.on('disconnect', () => {
     console.log(`Socket disconnected: ${socket.id}`);
     for (const roomId in roomParticipants) {
@@ -272,6 +342,17 @@ io.on('connection', (socket) => {
           delete roomParticipants[roomId];
         }
         break;
+      }
+    }
+
+    // Clean up WebRTC video call participants
+    for (const roomId in roomVideoParticipants) {
+      if (roomVideoParticipants[roomId][socket.id]) {
+        delete roomVideoParticipants[roomId][socket.id];
+        socket.to(roomId).emit('video-participant-left', { id: socket.id });
+        if (Object.keys(roomVideoParticipants[roomId]).length === 0) {
+          delete roomVideoParticipants[roomId];
+        }
       }
     }
   });

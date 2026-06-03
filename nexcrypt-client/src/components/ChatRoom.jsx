@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
-import { Shield, Clock, Users, Send, Smile, Info, Check, CheckCheck, X, Paperclip, Mic, Square, Eye, EyeOff, Lock, Trash2, ArrowLeft, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
+import { Shield, Clock, Users, Send, Smile, Info, Check, CheckCheck, X, Paperclip, Mic, Square, Eye, EyeOff, Lock, Trash2, ArrowLeft, ShieldAlert, Volume2, VolumeX, Maximize2, Minimize2, Video, VideoOff, MicOff, Monitor, MonitorOff, Phone, PhoneOff } from 'lucide-react';
 import Picker from 'emoji-picker-react';
 import { 
   encryptText, decryptText, encryptBuffer, decryptBuffer, generateKey,
@@ -8,19 +8,25 @@ import {
 } from '../lib/crypto';
 
 // Custom E2EE Voice Player Component
-function VoicePlayer({ src, duration: propDuration }) {
+function VoicePlayer({ src, duration: propDuration, autoPlay, onEnded }) {
   const audioRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(propDuration || 0);
   const [currentTime, setCurrentTime] = useState(0);
 
-  // Load new audio source when src changes
+  // Load new audio source when src changes or autoPlay triggers
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.load();
+      audioRef.current.volume = 1.0;
+      if (autoPlay) {
+        audioRef.current.play()
+          .then(() => setIsPlaying(true))
+          .catch((err) => console.error("AutoPlay failed:", err));
+      }
     }
-  }, [src]);
+  }, [src, autoPlay]);
 
   // Sync propDuration if it changes or loads later
   useEffect(() => {
@@ -31,6 +37,7 @@ function VoicePlayer({ src, duration: propDuration }) {
 
   const togglePlay = () => {
     if (audioRef.current) {
+      console.log(`[VoicePlayer] Toggling play. Current state - src: ${src ? 'exists' : 'null'}, isPlaying: ${isPlaying}, volume: ${audioRef.current.volume}`);
       if (isPlaying) {
         audioRef.current.pause();
         setIsPlaying(false);
@@ -38,12 +45,15 @@ function VoicePlayer({ src, duration: propDuration }) {
         audioRef.current.play()
           .then(() => {
             setIsPlaying(true);
+            console.log(`[VoicePlayer] Playback started successfully.`);
           })
           .catch((err) => {
-            console.error("Audio playback failed:", err);
+            console.error("[VoicePlayer] Playback failed:", err);
             setIsPlaying(false);
           });
       }
+    } else {
+      console.warn("[VoicePlayer] audioRef.current is not initialized.");
     }
   };
 
@@ -71,6 +81,9 @@ function VoicePlayer({ src, duration: propDuration }) {
     setIsPlaying(false);
     setProgress(0);
     setCurrentTime(0);
+    if (onEnded) {
+      onEnded();
+    }
   };
 
   const handleSeekChange = (e) => {
@@ -139,6 +152,65 @@ function VoicePlayer({ src, duration: propDuration }) {
   );
 }
 
+// Custom E2EE Video Card Component
+function VideoCard({ stream, name, isLocal, isMuted, isCameraOff, isScreen }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    if (videoRef.current && stream) {
+      videoRef.current.srcObject = stream;
+      videoRef.current.play().catch(e => console.warn('[WebRTC] Autoplay prevented:', e));
+    }
+  }, [stream, isCameraOff, isScreen]);
+
+  return (
+    <div className="relative aspect-video rounded-2xl bg-zinc-900 border border-zinc-800/80 overflow-hidden shadow-lg group">
+      {/* Video Element */}
+      {(!isCameraOff || isScreen) ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted={isLocal}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center bg-zinc-900/60 relative">
+          <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-emerald-500/20 to-teal-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-lg font-black uppercase tracking-wider animate-pulse">
+            {name.substring(0, 2)}
+          </div>
+        </div>
+      )}
+
+      {/* Identity & Status Overlay */}
+      <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-center">
+        <span className="text-xs font-bold text-zinc-100 truncate max-w-[70%]">
+          {name} {isLocal && "(You)"} {isScreen && " (Screen Share)"}
+        </span>
+        
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isMuted && (
+            <span className="p-1 bg-red-500/20 border border-red-500/30 text-red-400 rounded-full flex items-center justify-center" title="Muted">
+              <MicOff className="w-3 h-3" />
+            </span>
+          )}
+          {isCameraOff && !isScreen && (
+            <span className="p-1 bg-red-500/20 border border-red-500/30 text-red-400 rounded-full flex items-center justify-center" title="Camera Off">
+              <VideoOff className="w-3 h-3" />
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* DTLS-SRTP Security Badge */}
+      <div className="absolute top-3 right-3 px-2 py-1 bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 rounded-md text-[9px] font-black tracking-widest flex items-center gap-1 shadow-sm backdrop-blur-sm">
+        <Shield className="w-2.5 h-2.5" />
+        <span>DTLS-SRTP</span>
+      </div>
+    </div>
+  );
+}
+
 export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKey, creatorToken, onLeave }) {
   const [socket, setSocket] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -154,45 +226,143 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   const [activeKey, setActiveKey] = useState(decryptionKey || window.location.hash.substring(1) || '');
   const [roomError, setRoomError] = useState(null);
   const [isViewOnce, setIsViewOnce] = useState(false);
-  const [viewOnceActiveMsg, setViewOnceActiveMsg] = useState(null);
-  const [viewOnceTimeLeft, setViewOnceTimeLeft] = useState(10);
-  const viewOnceMediaRef = useRef(null);
-  const [mediaLoading, setMediaLoading] = useState(true);
-  const [mediaError, setMediaError] = useState(false);
-
-  useEffect(() => {
-    if (viewOnceActiveMsg) {
-      setMediaLoading(true);
-      setMediaError(false);
-    }
-  }, [viewOnceActiveMsg]);
-
-  // 10-Second Auto-Destruction Timer for View Once Media
-  useEffect(() => {
-    if (!viewOnceActiveMsg) {
-      setViewOnceTimeLeft(10);
-      return;
-    }
-
-    setViewOnceTimeLeft(10);
-
-    const interval = setInterval(() => {
-      setViewOnceTimeLeft(prev => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          handleReleaseViewOnce(viewOnceActiveMsg.id);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [viewOnceActiveMsg]);
+  
+  // View Once Hold-to-Reveal State
+  const [holdingMessageId, setHoldingMessageId] = useState(null);
+  const [isShielded, setIsShielded] = useState(false);
+  const [screenshotShieldActive, setScreenshotShieldActive] = useState(false);
+  const [isFullscreenBlock, setIsFullscreenBlock] = useState(false);
+  const shieldTimeoutRef = useRef(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [audioDevices, setAudioDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [recordingTime, setRecordingTime] = useState(0);
   const [showSidebar, setShowSidebar] = useState(false);
   const [notificationsMuted, setNotificationsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
+  const [allowNoFullscreen, setAllowNoFullscreen] = useState(false);
+  const allowNoFullscreenRef = useRef(allowNoFullscreen);
+
+  // WebRTC Video Conferencing States & Refs
+  const [inVideoCall, setInVideoCall] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isCameraOff, setIsCameraOff] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [localStream, setLocalStream] = useState(null);
+  const [screenStream, setScreenStream] = useState(null);
+  const [remoteStreams, setRemoteStreams] = useState([]); // [{ peerId, peerName, streamId, stream }]
+  const [peerMediaStates, setPeerMediaStates] = useState({}); // { [peerId]: { isMuted, isCameraOff, isScreenSharing } }
+
+  const inVideoCallRef = useRef(inVideoCall);
+  useEffect(() => {
+    inVideoCallRef.current = inVideoCall;
+  }, [inVideoCall]);
+
+  const localStreamRef = useRef(null);
+  const screenStreamRef = useRef(null);
+  const peerConnectionsRef = useRef({}); // { [peerId]: RTCPeerConnection }
+  const screenSendersRef = useRef({}); // { [peerId]: [RTCRtpSender] }
+  const makingOfferRef = useRef({}); // { [peerId]: boolean }
+  const iceCandidatesQueueRef = useRef({}); // { [peerId]: [RTCIceCandidate] }
+
+  const isScreenSharingRef = useRef(isScreenSharing);
+  useEffect(() => {
+    isScreenSharingRef.current = isScreenSharing;
+  }, [isScreenSharing]);
+
+  const isMutedRef = useRef(isMuted);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  const isCameraOffRef = useRef(isCameraOff);
+  useEffect(() => {
+    isCameraOffRef.current = isCameraOff;
+  }, [isCameraOff]);
+
+  const refreshAudioDevices = async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mics = devices.filter(d => d.kind === 'audioinput');
+      setAudioDevices(mics);
+      if (mics.length > 0 && !selectedDeviceId) {
+        setSelectedDeviceId(mics[0].deviceId);
+      }
+    } catch (e) {
+      console.warn("Could not enumerate audio devices:", e);
+    }
+  };
+
+  useEffect(() => {
+    refreshAudioDevices();
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', refreshAudioDevices);
+    }
+    return () => {
+      if (navigator.mediaDevices && navigator.mediaDevices.removeEventListener) {
+        navigator.mediaDevices.removeEventListener('devicechange', refreshAudioDevices);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    allowNoFullscreenRef.current = allowNoFullscreen;
+  }, [allowNoFullscreen]);
+
+  const triggerTemporaryShield = () => {
+    if (shieldTimeoutRef.current) {
+      clearTimeout(shieldTimeoutRef.current);
+    }
+    setScreenshotShieldActive(true);
+    shieldTimeoutRef.current = setTimeout(() => {
+      setScreenshotShieldActive(false);
+      shieldTimeoutRef.current = null;
+    }, 5000);
+  };
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const isCurrentlyFullscreen = !!document.fullscreenElement;
+      setIsFullscreen(isCurrentlyFullscreen);
+      
+      if (isCurrentlyFullscreen) {
+        setAllowNoFullscreen(false);
+        setIsFullscreenBlock(false);
+      } else if (!allowNoFullscreenRef.current) {
+        setIsFullscreenBlock(true);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      setAllowNoFullscreen(false);
+      document.documentElement.requestFullscreen().catch(err => {
+        console.warn("Fullscreen request failed or blocked:", err);
+      });
+    } else {
+      setAllowNoFullscreen(true);
+      if (document.exitFullscreen) {
+        document.exitFullscreen();
+      }
+    }
+  };
+
+  const handleReenterFullscreen = () => {
+    if (!document.fullscreenElement) {
+      setAllowNoFullscreen(false);
+      document.documentElement.requestFullscreen()
+        .then(() => {
+          setIsFullscreenBlock(false);
+        })
+        .catch(err => {
+          console.warn("Re-entering fullscreen failed:", err);
+        });
+    }
+  };
 
   const notificationsMutedRef = useRef(notificationsMuted);
   useEffect(() => {
@@ -247,6 +417,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   const audioLengthRef = useRef(0);
   const mediaRecorderRef = useRef(null);
   const recordingTimerRef = useRef(null);
+  const recordingChunksRef = useRef([]);
+  const isRecordingCancelledRef = useRef(false);
 
   // Sync socket state to ref for timer cleanup
   const socketRef = useRef(socket);
@@ -277,8 +449,548 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       objectUrlsRef.current.forEach(url => {
         try { URL.revokeObjectURL(url); } catch (e) {}
       });
+      if (audioContextRef.current) {
+        try { audioContextRef.current.close(); } catch (e) {}
+        audioContextRef.current = null;
+      }
     };
   }, []);
+
+  // Global Screen Shield (Anti-Screenshot/Blur for Entire Chat)
+  useEffect(() => {
+    const handleBlur = () => {
+      if (isScreenSharingRef.current) return;
+      setIsShielded(true);
+    };
+    const handleFocus = () => {
+      setIsShielded(false);
+    };
+
+    const handleGlobalKeyDown = (e) => {
+      if (isScreenSharingRef.current) return;
+      const isDevTools = 
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key?.toLowerCase() === 'i' || e.key?.toLowerCase() === 'c' || e.key?.toLowerCase() === 'j')) ||
+        (e.metaKey && e.altKey && (e.key?.toLowerCase() === 'i' || e.key?.toLowerCase() === 'c' || e.key?.toLowerCase() === 'j'));
+      
+      const isSaveOrPrint = 
+        (e.ctrlKey || e.metaKey) && (e.key?.toLowerCase() === 's' || e.key?.toLowerCase() === 'p');
+
+      const isScreenshot = 
+        e.key === 'PrintScreen' || 
+        e.key === 'Snapshot' || 
+        ((e.ctrlKey || e.metaKey || e.shiftKey) && (e.key?.toLowerCase() === 'printscreen' || e.key?.toLowerCase() === 'snapshot')) ||
+        (e.metaKey && e.shiftKey && e.key?.toLowerCase() === 's');
+
+      if (isDevTools || isSaveOrPrint || isScreenshot) {
+        e.preventDefault();
+        console.log("[Security] Dangerous keyboard shortcut detected. Shielding normal chat layout.");
+        triggerTemporaryShield();
+      }
+    };
+
+    const handleBeforePrint = () => {
+      if (isScreenSharingRef.current) return;
+      triggerTemporaryShield();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (isScreenSharingRef.current) return;
+        setIsShielded(true);
+      } else {
+        setIsShielded(false);
+      }
+    };
+
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('beforeprint', handleBeforePrint);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (shieldTimeoutRef.current) {
+        clearTimeout(shieldTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Disable text copying inside the chat room
+  useEffect(() => {
+    const handleCopy = (e) => {
+      e.preventDefault();
+      alert("Text copying is disabled in this E2EE session for security reasons.");
+    };
+    document.addEventListener('copy', handleCopy);
+    return () => document.removeEventListener('copy', handleCopy);
+  }, []);
+
+  // Anti-Screenshot & Focus Loss Auto-wipe Protection
+  useEffect(() => {
+    if (!holdingMessageId) return;
+
+    // 1. Instant wipe on window blur (focus loss)
+    const handleWindowBlur = () => {
+      if (isScreenSharingRef.current) return;
+      console.log("[Security] Window blur / screenshot tool active, wiping media.");
+      handleEndReveal(null, holdingMessageId);
+    };
+
+    // 2. Intercept keyboard screenshot, inspect, and saving shortcuts
+    const handleKeyDown = (e) => {
+      if (isScreenSharingRef.current) return;
+      const isDevTools = 
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key?.toLowerCase() === 'i' || e.key?.toLowerCase() === 'c' || e.key?.toLowerCase() === 'j')) ||
+        (e.metaKey && e.altKey && (e.key?.toLowerCase() === 'i' || e.key?.toLowerCase() === 'c' || e.key?.toLowerCase() === 'j'));
+      
+      const isSaveOrPrint = 
+        (e.ctrlKey || e.metaKey) && (e.key?.toLowerCase() === 's' || e.key?.toLowerCase() === 'p');
+
+      const isScreenshot = 
+        e.key === 'PrintScreen' || 
+        e.key === 'Snapshot' || 
+        ((e.ctrlKey || e.metaKey || e.shiftKey) && (e.key?.toLowerCase() === 'printscreen' || e.key?.toLowerCase() === 'snapshot')) ||
+        (e.metaKey && e.shiftKey && e.key?.toLowerCase() === 's');
+
+      if (isDevTools || isSaveOrPrint || isScreenshot) {
+        e.preventDefault();
+        console.log("[Security] Keystroke check triggered. Wiping E2EE media.");
+        handleEndReveal(null, holdingMessageId);
+      }
+    };
+
+    // 3. Prevent print view
+    const handleBeforePrint = () => {
+      if (isScreenSharingRef.current) return;
+      console.log("[Security] Print request triggered, wiping media.");
+      handleEndReveal(null, holdingMessageId);
+    };
+
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('beforeprint', handleBeforePrint);
+    document.addEventListener('visibilitychange', handleWindowBlur);
+
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      document.removeEventListener('visibilitychange', handleWindowBlur);
+    };
+  }, [holdingMessageId]);
+
+  // WebRTC Mesh Manager & Lifecycle Handlers
+  const cleanupPeer = (peerId) => {
+    console.log(`[WebRTC] Cleaning up peer connection for: ${peerId}`);
+    const pc = peerConnectionsRef.current[peerId];
+    if (pc) {
+      try {
+        pc.close();
+      } catch (e) {}
+      delete peerConnectionsRef.current[peerId];
+    }
+    delete screenSendersRef.current[peerId];
+    delete makingOfferRef.current[peerId];
+    
+    // Remove all remote streams associated with this peerId
+    setRemoteStreams(prev => prev.filter(s => s.peerId !== peerId));
+    setPeerMediaStates(prev => {
+      const next = { ...prev };
+      delete next[peerId];
+      return next;
+    });
+  };
+
+  const createPeerConnection = (socketInstance, peerId, peerName, isOfferer) => {
+    console.log(`[WebRTC] Creating peer connection for ${peerName} (${peerId}), isOfferer: ${isOfferer}`);
+    
+    const pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ],
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require'
+    });
+
+    peerConnectionsRef.current[peerId] = pc;
+    makingOfferRef.current[peerId] = false;
+
+    // 1. ICE Candidate handler
+    pc.onicecandidate = (event) => {
+      if (event.candidate && socketInstance) {
+        socketInstance.emit('video-signal', { to: peerId, signal: { candidate: event.candidate } });
+      }
+    };
+
+    // 2. Track handler
+    pc.ontrack = (event) => {
+      let remoteStream = event.streams[0];
+      if (!remoteStream) {
+        remoteStream = new MediaStream();
+        remoteStream.addTrack(event.track);
+      }
+      console.log(`[WebRTC] Received track: ${event.track.kind} in stream ${remoteStream.id} from ${peerName}`);
+      
+      setRemoteStreams(prev => {
+        const exists = prev.find(s => s.streamId === remoteStream.id);
+        if (exists) return [...prev]; // Return new array reference to force re-render/remount
+        
+        return [...prev, {
+          peerId,
+          peerName,
+          streamId: remoteStream.id,
+          stream: remoteStream
+        }];
+      });
+
+      event.track.onended = () => {
+        setRemoteStreams(prev => prev.filter(s => s.streamId !== remoteStream.id));
+      };
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      console.log(`[WebRTC] ICE connection state with ${peerId}: ${pc.iceConnectionState}`);
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+        console.log(`[WebRTC] ICE failed/disconnected for ${peerId}`);
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      console.log(`[WebRTC] Connection state with ${peerId}: ${pc.connectionState}`);
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        cleanupPeer(peerId);
+      }
+    };
+
+    // 3. Polite/Impolite renegotiation handler
+    pc.onnegotiationneeded = async () => {
+      // Only initiate negotiation if we are the Offerer OR if the connection is already established
+      if (!isOfferer && !pc.remoteDescription) {
+        console.log(`[WebRTC] Answerer bypassing initial onnegotiationneeded for ${peerId}`);
+        return;
+      }
+      try {
+        makingOfferRef.current[peerId] = true;
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socketInstance.emit('video-signal', { to: peerId, signal: { sdp: pc.localDescription } });
+      } catch (err) {
+        console.error(`[WebRTC] Error during negotiation with ${peerId}:`, err);
+      } finally {
+        makingOfferRef.current[peerId] = false;
+      }
+    };
+
+    // 4. Attach local stream tracks AFTER binding negotiation handler
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => {
+        pc.addTrack(track, localStreamRef.current);
+      });
+    }
+
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach(track => {
+        const sender = pc.addTrack(track, screenStreamRef.current);
+        if (!screenSendersRef.current[peerId]) screenSendersRef.current[peerId] = [];
+        screenSendersRef.current[peerId].push(sender);
+      });
+    }
+  };
+
+  const joinVideoCall = async (startVideo = true) => {
+    try {
+      console.log(`[WebRTC] Requesting media access. Video: ${startVideo}...`);
+      const constraints = {
+        video: startVideo ? {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          frameRate: { ideal: 24 }
+        } : false,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      };
+
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (mediaErr) {
+        if (startVideo) {
+          console.warn('[WebRTC] Camera access failed. Falling back to audio-only...');
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            }
+          });
+          startVideo = false; // Set video to false since we fell back
+        } else {
+          throw mediaErr;
+        }
+      }
+
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+      setInVideoCall(true);
+      inVideoCallRef.current = true; // Synchronously set ref to avoid race condition on signaling
+      setIsMuted(false);
+      setIsCameraOff(!startVideo);
+
+      if (socket) {
+        socket.emit('join-video', {
+          roomId: roomData.id,
+          participantName: guestName,
+          mediaState: {
+            isMuted: false,
+            isCameraOff: !startVideo,
+            isScreenSharing: false,
+            screenStreamId: null
+          }
+        });
+      }
+    } catch (err) {
+      console.error('[WebRTC] Failed to acquire user media:', err);
+    }
+  };
+
+  const leaveVideoCall = () => {
+    console.log('[WebRTC] Leaving video call...');
+    inVideoCallRef.current = false; // Synchronously set ref to avoid race condition on signaling
+    
+    // Stop all local tracks
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => track.stop());
+      localStreamRef.current = null;
+    }
+    setLocalStream(null);
+
+    // Stop screen share if active
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach(track => track.stop());
+      screenStreamRef.current = null;
+    }
+    setScreenStream(null);
+
+    // Close all peer connections
+    Object.keys(peerConnectionsRef.current).forEach(peerId => {
+      cleanupPeer(peerId);
+    });
+
+    setInVideoCall(false);
+    setIsMuted(false);
+    setIsCameraOff(false);
+    setIsScreenSharing(false);
+    setRemoteStreams([]);
+    setPeerMediaStates({});
+
+    if (socket) {
+      socket.emit('leave-video', { roomId: roomData.id });
+    }
+  };
+
+  const toggleMute = () => {
+    if (localStreamRef.current) {
+      const audioTrack = localStreamRef.current.getAudioTracks()[0];
+      if (audioTrack) {
+        audioTrack.enabled = !audioTrack.enabled;
+        const newMuted = !audioTrack.enabled;
+        setIsMuted(newMuted);
+        
+        if (socket) {
+          socket.emit('video-media-state', {
+            roomId: roomData.id,
+            mediaState: {
+              isMuted: newMuted,
+              isCameraOff,
+              isScreenSharing,
+              screenStreamId: screenStreamRef.current ? screenStreamRef.current.id : null
+            }
+          });
+        }
+      }
+    }
+  };
+
+  const toggleCamera = async () => {
+    if (localStreamRef.current) {
+      let videoTrack = localStreamRef.current.getVideoTracks()[0];
+      
+      // If we don't have a video track (e.g. joined as audio-only), we need to acquire it
+      if (!videoTrack) {
+        try {
+          console.log('[WebRTC] Acquiring video track for camera toggle...');
+          const tempStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 480, frameRate: 24 }
+          });
+          const newVideoTrack = tempStream.getVideoTracks()[0];
+          
+          // Add the track to localStreamRef
+          localStreamRef.current.addTrack(newVideoTrack);
+          setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+          
+          // Add track to all active peer connections
+          Object.keys(peerConnectionsRef.current).forEach(peerId => {
+            const pc = peerConnectionsRef.current[peerId];
+            pc.addTrack(newVideoTrack, localStreamRef.current);
+          });
+          
+          setIsCameraOff(false);
+          
+          if (socket) {
+            socket.emit('video-media-state', {
+              roomId: roomData.id,
+              mediaState: { 
+                isMuted, 
+                isCameraOff: false, 
+                isScreenSharing,
+                screenStreamId: screenStreamRef.current ? screenStreamRef.current.id : null
+              }
+            });
+          }
+          return;
+        } catch (e) {
+          console.error('[WebRTC] Failed to acquire video track:', e);
+          alert('Could not access your camera.');
+          return;
+        }
+      }
+      
+      videoTrack.enabled = !videoTrack.enabled;
+      const newCameraOff = !videoTrack.enabled;
+      setIsCameraOff(newCameraOff);
+      
+      if (socket) {
+        socket.emit('video-media-state', {
+          roomId: roomData.id,
+          mediaState: {
+            isMuted,
+            isCameraOff: newCameraOff,
+            isScreenSharing,
+            screenStreamId: screenStreamRef.current ? screenStreamRef.current.id : null
+          }
+        });
+      }
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    if (isScreenSharing) {
+      stopScreenShare();
+    } else {
+      try {
+        console.log('[WebRTC] Requesting screen sharing...');
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: false
+        });
+
+        screenStreamRef.current = stream;
+        setScreenStream(stream);
+        setIsScreenSharing(true);
+
+        const screenTrack = stream.getVideoTracks()[0];
+        screenTrack.onended = () => {
+          stopScreenShare();
+        };
+
+        // Add track to all active peer connections
+        Object.keys(peerConnectionsRef.current).forEach(peerId => {
+          const pc = peerConnectionsRef.current[peerId];
+          const sender = pc.addTrack(screenTrack, stream);
+          if (!screenSendersRef.current[peerId]) screenSendersRef.current[peerId] = [];
+          screenSendersRef.current[peerId].push(sender);
+        });
+
+        if (socket) {
+          socket.emit('video-media-state', {
+            roomId: roomData.id,
+            mediaState: {
+              isMuted,
+              isCameraOff,
+              isScreenSharing: true,
+              screenStreamId: stream.id
+            }
+          });
+        }
+      } catch (err) {
+        console.error('[WebRTC] Failed to start screen sharing:', err);
+      }
+    }
+  };
+
+  const stopScreenShare = () => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach(track => track.stop());
+      screenStreamRef.current = null;
+      setScreenStream(null);
+    }
+    setIsScreenSharing(false);
+
+    // Remove screen track from all active peer connections
+    Object.keys(peerConnectionsRef.current).forEach(peerId => {
+      const pc = peerConnectionsRef.current[peerId];
+      const senders = screenSendersRef.current[peerId] || [];
+      senders.forEach(sender => {
+        try {
+          pc.removeTrack(sender);
+        } catch (e) {
+          console.error(`[WebRTC] Error removing screen track for ${peerId}:`, e);
+        }
+      });
+      delete screenSendersRef.current[peerId];
+    });
+
+    if (socket) {
+      socket.emit('video-media-state', {
+        roomId: roomData.id,
+        mediaState: {
+          isMuted,
+          isCameraOff,
+          isScreenSharing: false,
+          screenStreamId: null
+        }
+      });
+    }
+  };
+
+  // Cleanup WebRTC connections on unmount
+  useEffect(() => {
+    return () => {
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      Object.keys(peerConnectionsRef.current).forEach(peerId => {
+        const pc = peerConnectionsRef.current[peerId];
+        if (pc) {
+          try { pc.close(); } catch (e) {}
+        }
+      });
+    };
+  }, []);
+
+  // Auto-join video/audio call once E2EE room key is synced and socket is active
+  useEffect(() => {
+    if (socket && activeKey) {
+      console.log("[WebRTC] E2EE room key synced. Auto-joining video call...");
+      joinVideoCall(true);
+    }
+  }, [socket, activeKey]);
 
   // Sync activeKey state to ref to avoid socket reconnects on key changes
   const activeKeyRef = useRef(activeKey);
@@ -325,6 +1037,34 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           console.error('Failed to generate RSA exchange pair:', err);
         }
       }
+
+      // If we were already in a video call (e.g. on socket reconnect), clean up stale connections and re-join
+      if (inVideoCallRef.current) {
+        console.log('[WebRTC] Socket connected. Cleaning up old connections and re-joining video call...');
+        Object.keys(peerConnectionsRef.current).forEach(peerId => {
+          const pc = peerConnectionsRef.current[peerId];
+          if (pc) {
+            try { pc.close(); } catch (e) {}
+          }
+        });
+        peerConnectionsRef.current = {};
+        screenSendersRef.current = {};
+        makingOfferRef.current = {};
+        iceCandidatesQueueRef.current = {};
+        setRemoteStreams([]);
+        setPeerMediaStates({});
+
+        newSocket.emit('join-video', {
+          roomId: roomData.id,
+          participantName: guestName,
+          mediaState: {
+            isMuted: isMutedRef.current,
+            isCameraOff: isCameraOffRef.current,
+            isScreenSharing: isScreenSharingRef.current,
+            screenStreamId: screenStreamRef.current ? screenStreamRef.current.id : null
+          }
+        });
+      }
     });
 
     newSocket.on('room-participants', (data) => {
@@ -346,6 +1086,110 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         delete newObj[data.id];
         return newObj;
       });
+    });
+
+    // WebRTC Signaling listeners
+    newSocket.on('video-participants-list', (peers) => {
+      if (!inVideoCallRef.current) return;
+      console.log('[WebRTC] Received video participants list:', peers);
+      
+      // For each peer currently in the video call, we initiate the connection (we are the Offerer)
+      for (const peer of peers) {
+        if (!peerConnectionsRef.current[peer.id]) {
+          setPeerMediaStates(prev => ({ ...prev, [peer.id]: peer.mediaState }));
+          createPeerConnection(newSocket, peer.id, peer.name, true);
+        }
+      }
+    });
+
+    newSocket.on('video-participant-joined', ({ id, name, mediaState }) => {
+      if (!inVideoCallRef.current) return;
+      console.log(`[WebRTC] Peer joined video call: ${name} (${id})`);
+      
+      setPeerMediaStates(prev => ({ ...prev, [id]: mediaState }));
+      
+      // The other peer will initiate the connection (we are the Answerer).
+      if (!peerConnectionsRef.current[id]) {
+        createPeerConnection(newSocket, id, name, false);
+      }
+    });
+
+    newSocket.on('video-signal', async ({ from, signal }) => {
+      if (!inVideoCallRef.current) return;
+      
+      let pc = peerConnectionsRef.current[from];
+      if (!pc) {
+        console.log(`[WebRTC] Signal received before connection initialized. Creating connection for ${from}...`);
+        createPeerConnection(newSocket, from, "Participant", false);
+        pc = peerConnectionsRef.current[from];
+      }
+
+      const polite = (newSocket.id || '') > from;
+      let ignoreOffer = false;
+      
+      try {
+        if (signal.sdp) {
+          const description = new RTCSessionDescription(signal.sdp);
+          const offerCollision = (description.type === 'offer') && 
+                                 (makingOfferRef.current[from] || pc.signalingState !== 'stable');
+          
+          ignoreOffer = !polite && offerCollision;
+          if (ignoreOffer) {
+            console.log(`[WebRTC] Impolite peer: ignoring offer from ${from}`);
+            return;
+          }
+          
+          if (offerCollision) {
+            console.log(`[WebRTC] Polite peer: rolling back local offer to accept offer from ${from}`);
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
+          
+          await pc.setRemoteDescription(description);
+          if (description.type === 'offer') {
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            newSocket.emit('video-signal', { to: from, signal: { sdp: pc.localDescription } });
+          }
+
+          // Process queued ICE candidates now that remote description is set
+          const queued = iceCandidatesQueueRef.current[from] || [];
+          for (const cand of queued) {
+            try {
+              await pc.addIceCandidate(cand);
+            } catch (err) {
+              console.error(`[WebRTC] Error adding queued ICE candidate from ${from}:`, err);
+            }
+          }
+          iceCandidatesQueueRef.current[from] = [];
+
+        } else if (signal.candidate) {
+          if (pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(signal.candidate);
+            } catch (err) {
+              if (!ignoreOffer) {
+                console.error(`[WebRTC] Error adding ICE candidate from ${from}:`, err);
+              }
+            }
+          } else {
+            if (!iceCandidatesQueueRef.current[from]) {
+              iceCandidatesQueueRef.current[from] = [];
+            }
+            iceCandidatesQueueRef.current[from].push(signal.candidate);
+          }
+        }
+      } catch (err) {
+        console.error(`[WebRTC] Error handling signal from ${from}:`, err);
+      }
+    });
+
+    newSocket.on('video-media-state', ({ from, mediaState }) => {
+      setPeerMediaStates(prev => ({ ...prev, [from]: mediaState }));
+    });
+
+    newSocket.on('video-participant-left', ({ id }) => {
+      console.log(`[WebRTC] Video participant left: ${id}`);
+      cleanupPeer(id);
     });
 
     newSocket.on('receive-message', async (msg) => {
@@ -410,6 +1254,19 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         }
         delete incomingFilesRef.current[data.fileId];
       }
+    });
+
+    newSocket.on('message-deleted', ({ messageId }) => {
+      setMessages(prev => {
+        const msgToDelete = prev.find(m => m.id === messageId);
+        if (msgToDelete && msgToDelete.fileUrl) {
+          try {
+            URL.revokeObjectURL(msgToDelete.fileUrl);
+            objectUrlsRef.current = objectUrlsRef.current.filter(url => url !== msgToDelete.fileUrl);
+          } catch (e) {}
+        }
+        return prev.filter(m => m.id !== messageId);
+      });
     });
 
     // Key Exchange socket handlers
@@ -489,7 +1346,32 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
     setSocket(newSocket);
 
-    return () => newSocket.close();
+    return () => {
+      console.log('[WebRTC] Cleaning up socket and peer connections...');
+      newSocket.close();
+      
+      // Close all peer connections
+      Object.keys(peerConnectionsRef.current).forEach(peerId => {
+        const pc = peerConnectionsRef.current[peerId];
+        if (pc) {
+          try { pc.close(); } catch (e) {}
+        }
+      });
+      peerConnectionsRef.current = {};
+      screenSendersRef.current = {};
+      makingOfferRef.current = {};
+      iceCandidatesQueueRef.current = {};
+      
+      // Stop local streams to release hardware
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach(track => track.stop());
+        localStreamRef.current = null;
+      }
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach(track => track.stop());
+        screenStreamRef.current = null;
+      }
+    };
   }, [roomData.id, guestName]);
 
   // Auto-scroll to bottom
@@ -620,8 +1502,20 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         await audioCtx.resume();
       }
 
-      // Request stream with simple constraints for maximum compatibility
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Request stream with deviceId if selected, along with filters
+      const constraints = {
+        audio: selectedDeviceId ? {
+          deviceId: { exact: selectedDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        } : {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
       
       // Ensure the AudioContext is running after permission prompt resolves
       if (audioCtx.state === 'suspended') {
@@ -639,6 +1533,9 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         track.enabled = true;
         console.log(`[AudioRecorder] Active track: ${track.label}, enabled: ${track.enabled}, state: ${track.readyState}`);
       });
+
+      // Refresh labels now that permission has been granted
+      refreshAudioDevices();
 
       // Create a temporary hidden audio element to keep the stream active (known Safari/Chrome bug workaround)
       const streamDummy = document.createElement('audio');
@@ -663,11 +1560,30 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       audioBuffersRef.current = [];
       audioLengthRef.current = 0;
 
+      let lastLogTime = Date.now();
       processor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
         // Explicitly clone the float array memory to prevent recycling bugs
         audioBuffersRef.current.push(inputData.slice());
         audioLengthRef.current += inputData.length;
+
+        // Calculate peak amplitude/volume of this chunk
+        let sum = 0;
+        for (let i = 0; i < inputData.length; i++) {
+          sum += inputData[i] * inputData[i];
+        }
+        const rms = Math.sqrt(sum / inputData.length);
+        
+        // Update mic level state (scale to 0-100 for visual indicator)
+        const level = Math.min(Math.round(rms * 300), 100);
+        setMicLevel(level);
+
+        // Print RMS volume level to console every 1 second to diagnose mic input issues
+        const now = Date.now();
+        if (now - lastLogTime > 1000) {
+          console.log(`[AudioRecorder] Diagnostic - Recording RMS volume: ${rms.toFixed(5)}`);
+          lastLogTime = now;
+        }
       };
 
       source.connect(processor);
@@ -706,6 +1622,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   };
 
   const stopRecording = async () => {
+    setMicLevel(0);
     if (audioContextRef.current && isRecording) {
       setIsRecording(false);
       clearInterval(recordingTimerRef.current);
@@ -765,6 +1682,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   };
 
   const cancelRecording = () => {
+    setMicLevel(0);
     if (audioContextRef.current && isRecording) {
       setIsRecording(false);
       clearInterval(recordingTimerRef.current);
@@ -807,33 +1725,52 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
-  const handleRevealViewOnce = (msg) => {
-    setViewOnceActiveMsg(msg);
-    setMessages(prev => prev.map(m => {
-      if (m.id === msg.id) {
-        return { ...m, fileUrl: null, isOpened: true };
-      }
-      return m;
-    }));
+  const handleStartReveal = (e, msg) => {
+    e.preventDefault();
+    try {
+      e.target.setPointerCapture(e.pointerId);
+    } catch (err) {}
+
+    setHoldingMessageId(msg.id);
+
+    if (msg.fileType.startsWith('video/')) {
+      setTimeout(() => {
+        const vid = document.getElementById(`media-video-${msg.id}`);
+        if (vid) {
+          vid.currentTime = 0;
+          vid.play().catch(err => console.log("Video auto-play blocked or failed", err));
+        }
+      }, 50);
+    }
   };
 
-  const handleReleaseViewOnce = (messageId) => {
-    if (viewOnceActiveMsg && viewOnceActiveMsg.id === messageId) {
-      if (viewOnceActiveMsg.fileUrl) {
-        try { URL.revokeObjectURL(viewOnceActiveMsg.fileUrl); } catch (e) {}
-      }
-    }
-    setMessages(prev => prev.map(m => {
-      if (m.id === messageId) {
-        if (m.fileUrl) {
-          try { URL.revokeObjectURL(m.fileUrl); } catch (e) {}
+  const handleEndReveal = (e, msgId) => {
+    if (e && e.target) {
+      try {
+        if (e.target.hasPointerCapture(e.pointerId)) {
+          e.target.releasePointerCapture(e.pointerId);
         }
-        return { ...m, fileUrl: null, isOpened: true };
+      } catch (err) {}
+    }
+
+    setHoldingMessageId(null);
+
+    if (socketRef.current) {
+      socketRef.current.emit('delete-message', { roomId: roomData.id, messageId: msgId });
+    }
+
+    setMessages(prev => {
+      const msgToDelete = prev.find(m => m.id === msgId);
+      if (msgToDelete && msgToDelete.fileUrl) {
+        try {
+          URL.revokeObjectURL(msgToDelete.fileUrl);
+          objectUrlsRef.current = objectUrlsRef.current.filter(url => url !== msgToDelete.fileUrl);
+        } catch (err) {
+          console.error("Error revoking Blob URL", err);
+        }
       }
-      return m;
-    }));
-    setViewOnceActiveMsg(null);
-    setViewOnceTimeLeft(10);
+      return prev.filter(m => m.id !== msgId);
+    });
   };
 
   const handleDestroyRoom = () => {
@@ -949,8 +1886,13 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     );
   }
 
+  const holdingMsgData = messages.find(m => m.id === holdingMessageId);
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50 flex font-sans overflow-hidden h-screen relative">
+      
+      {/* Blurred Chat Content Wrapper */}
+      <div className={`flex flex-1 w-full h-full relative transition-all duration-300 ${(isShielded || isFullscreenBlock || screenshotShieldActive) ? 'filter blur-3xl select-none pointer-events-none' : ''}`}>
       
       {/* Sidebar Overlay (Mobile) */}
       {showSidebar && (
@@ -1032,6 +1974,36 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           </div>
           
           <div className="flex items-center gap-2">
+            {!inVideoCall && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => joinVideoCall(false)}
+                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+                  title="Start Audio Call"
+                >
+                  <Phone className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => joinVideoCall(true)}
+                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+                  title="Start Video Call"
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+
             <button
               type="button"
               onClick={() => setNotificationsMuted(!notificationsMuted)}
@@ -1047,6 +2019,110 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
             </div>
           </div>
         </header>
+
+        {/* Video Call Conference Panel */}
+        {inVideoCall && (
+          <div className="border-b border-zinc-900 bg-zinc-950/40 p-4 shrink-0 flex flex-col gap-4">
+            {/* Video Streams Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[360px] overflow-y-auto custom-scrollbar p-1">
+              {/* Local Feed */}
+              {(() => {
+                const localHasVideo = localStream ? localStream.getVideoTracks().length > 0 : false;
+                const localCamOff = isCameraOff || !localHasVideo;
+                const localTracks = localStream ? localStream.getTracks().length : 0;
+                return (
+                  <VideoCard
+                    key={`local-feed-${localTracks}`}
+                    stream={localStream}
+                    name={guestName}
+                    isLocal={true}
+                    isMuted={isMuted}
+                    isCameraOff={localCamOff}
+                    isScreen={false}
+                  />
+                );
+              })()}
+
+              {/* Remote Feeds */}
+              {remoteStreams
+                .filter(s => s.stream && s.stream.getTracks().length > 0)
+                .map((s, idx) => {
+                  const peerState = peerMediaStates[s.peerId] || {};
+                  // Identify screen share using state synchronization or physical track heuristic
+                  const isScreen = s.streamId === peerState.screenStreamId || 
+                                  (s.stream.getAudioTracks().length === 0 && s.stream.getVideoTracks().length > 0);
+                  const remoteHasVideo = s.stream ? s.stream.getVideoTracks().length > 0 : false;
+                  const remoteCamOff = isScreen ? false : (peerState.isCameraOff || !remoteHasVideo);
+                  const trackCount = s.stream ? s.stream.getTracks().length : 0;
+                  
+                  return (
+                    <VideoCard
+                      key={`${s.peerId}-${s.streamId}-${trackCount}`}
+                      stream={s.stream}
+                      name={s.peerName}
+                      isLocal={false}
+                      isMuted={isScreen ? false : peerState.isMuted}
+                      isCameraOff={remoteCamOff}
+                      isScreen={isScreen}
+                    />
+                  );
+                })}
+            </div>
+
+            {/* Video Toolbar controls */}
+            <div className="flex items-center justify-between border-t border-zinc-900/60 pt-3">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+                <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
+                  P2P MESH ACTIVE • {remoteStreams.length + 1} participant{remoteStreams.length !== 0 ? 's' : ''}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                {/* Toggle Microphone */}
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isMuted ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                  title={isMuted ? "Unmute Mic" : "Mute Mic"}
+                >
+                  {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+
+                {/* Toggle Camera */}
+                <button
+                  type="button"
+                  onClick={toggleCamera}
+                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isCameraOff ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                  title={isCameraOff ? "Turn On Camera" : "Turn Off Camera"}
+                >
+                  {isCameraOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                </button>
+
+                {/* Toggle Screen Share */}
+                <button
+                  type="button"
+                  onClick={toggleScreenShare}
+                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isScreenSharing ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                  title={isScreenSharing ? "Stop Screen Share" : "Share Screen"}
+                >
+                  {isScreenSharing ? <MonitorOff className="w-4 h-4" /> : <Monitor className="w-4 h-4" />}
+                </button>
+
+                {/* Leave Call */}
+                <button
+                  type="button"
+                  onClick={leaveVideoCall}
+                  className="px-4 py-2 bg-red-950/20 hover:bg-red-900/60 border border-red-900/40 hover:border-red-500 text-red-400 hover:text-red-100 font-bold rounded-xl transition-all flex items-center gap-1.5 text-xs uppercase tracking-wider cursor-pointer active:scale-95 shadow-sm"
+                  title="Leave Call"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  <span>Leave Call</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Message View Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-zinc-950/20 custom-scrollbar flex flex-col">
@@ -1077,27 +2153,23 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
                 <div className={`p-3.5 rounded-2xl text-sm leading-relaxed relative ${isMe ? 'bg-gradient-to-tr from-emerald-500 to-teal-500 text-zinc-950 rounded-br-none font-medium' : 'bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-bl-none'}`}>
                   {msg.isMedia ? (
                     msg.isViewOnce ? (
-                      msg.isOpened ? (
-                        <div className="flex items-center gap-1.5 text-zinc-500 italic text-xs py-1">
-                          <EyeOff className="w-4 h-4" />
-                          <span>Disappearing media destroyed</span>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-2 min-w-[200px]">
-                          <div className="relative rounded-lg overflow-hidden bg-zinc-950/80 p-4 border border-zinc-800 flex flex-col items-center justify-center py-6 text-zinc-500 gap-2">
-                            <EyeOff className="w-8 h-8 text-zinc-600 animate-pulse" />
-                            <span className="text-[10px] font-bold tracking-wider uppercase text-zinc-500">View Once Shielded</span>
-                          </div>
-                          
-                          <button
-                            type="button"
-                            onClick={() => handleRevealViewOnce(msg)}
-                            className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold rounded-lg transition-all active:scale-[0.98] cursor-pointer text-center uppercase tracking-wider shadow-md"
-                          >
-                            REVEAL MEDIA
-                          </button>
-                        </div>
-                      )
+                      <div className="relative bg-zinc-900/80 border border-zinc-800/60 rounded-2xl p-4 min-w-[240px] flex flex-col items-center justify-center text-center gap-2 shadow-xl select-none">
+                        <EyeOff className="w-8 h-8 text-emerald-400/80 mb-1 animate-pulse" />
+                        <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider">View Once Media</span>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleStartReveal(e, msg)}
+                          onPointerUp={(e) => handleEndReveal(e, msg.id)}
+                          onPointerLeave={(e) => handleEndReveal(e, msg.id)}
+                          onPointerCancel={(e) => handleEndReveal(e, msg.id)}
+                          onContextMenu={(e) => e.preventDefault()}
+                          className="mt-2 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 text-xs font-black rounded-xl transition-all cursor-pointer shadow-md select-none touch-none active:scale-95 uppercase tracking-wider flex items-center gap-1.5"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Hold to Reveal</span>
+                        </button>
+                        <span className="text-[9px] text-zinc-500 mt-1">Self-destructs on release or timeout</span>
+                      </div>
                     ) : (
                       <div className="flex flex-col gap-2">
                         {msg.fileType.startsWith('image/') && (
@@ -1201,10 +2273,27 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           {/* Toolbar Form */}
           <div className="flex gap-2 items-center bg-zinc-900/60 border border-zinc-800/60 px-3 py-2 rounded-2xl max-w-full">
             {isRecording ? (
-              <div className="flex-1 flex items-center justify-between px-3 py-1 bg-zinc-950/40 border border-zinc-800 rounded-full animate-pulse">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 bg-red-500 rounded-full shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>
+              <div className="flex-1 flex items-center justify-between px-3 py-1 bg-zinc-950/40 border border-zinc-800 rounded-full">
+                <div className="flex items-center gap-3">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>
+                  </span>
                   <span className="text-xs font-semibold text-zinc-300 tracking-wide">Recording Voice note ({formatRecordingTime(recordingTime)})</span>
+                  
+                  {/* Dynamic Voice Level Visualizer */}
+                  <div className="flex items-center gap-0.5 h-3.5 pl-1.5 border-l border-zinc-800">
+                    {[1, 2, 3, 4, 5].map((i) => {
+                      const heightFactor = Math.max(15, Math.min(100, micLevel * (1 - Math.abs(3 - i) * 0.15)));
+                      return (
+                        <div 
+                          key={i} 
+                          className="w-0.5 bg-red-500 rounded-full transition-all duration-75"
+                          style={{ height: `${heightFactor}%` }}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button type="button" onClick={cancelRecording} className="text-xs text-zinc-400 hover:text-red-400 font-bold px-2 py-1 rounded">
@@ -1245,13 +2334,31 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
                   accept="image/*,video/*,audio/*"
                 />
 
-                <button 
-                  type="button" 
-                  onClick={startRecording} 
-                  className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all shrink-0"
-                >
-                  <Mic className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button 
+                    type="button" 
+                    onClick={startRecording} 
+                    className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all"
+                    title="Record voice note"
+                  >
+                    <Mic className="w-5 h-5" />
+                  </button>
+
+                  {audioDevices.length > 1 && (
+                    <select
+                      value={selectedDeviceId}
+                      onChange={(e) => setSelectedDeviceId(e.target.value)}
+                      className="bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-semibold rounded-lg px-1.5 py-1 max-w-[110px] outline-none hover:bg-zinc-750 transition-all cursor-pointer truncate"
+                      title="Select microphone device"
+                    >
+                      {audioDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || `Mic ${d.deviceId.slice(0, 5)}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
 
                 <form onSubmit={handleSendMessage} className="flex-1 flex items-center gap-2 overflow-hidden">
                   <input
@@ -1288,111 +2395,93 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
       </main>
 
-      {/* View Once Fullscreen Modal */}
-      {viewOnceActiveMsg && (
-        <div 
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              handleReleaseViewOnce(viewOnceActiveMsg.id);
-            }
-          }}
-          className="fixed inset-0 bg-zinc-950/98 backdrop-blur-xl z-[9999] flex flex-col items-center justify-center p-6 animate-fade-in select-none cursor-zoom-out"
-        >
-          <div 
-            onClick={(e) => e.stopPropagation()} 
-            className="max-w-xl w-full flex flex-col items-center gap-6 cursor-default"
-          >
+      {/* Secure View Once Fullscreen Popup Overlay */}
+      {holdingMessageId && holdingMsgData && (
+        <div className="fixed inset-0 bg-zinc-950/98 backdrop-blur-2xl z-[9999] flex flex-col items-center justify-center p-6 select-none touch-none no-print">
+          <div className="max-w-xl w-full flex flex-col items-center gap-6 relative">
             <div className="w-full flex justify-between items-center border-b border-zinc-900 pb-4">
-              <div className="flex items-center gap-2 text-red-400 font-bold text-sm uppercase tracking-wider">
-                <EyeOff className="w-5 h-5 shrink-0" />
-                <span>View Once Decrypted Session</span>
+              <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm uppercase tracking-wider animate-pulse">
+                <Lock className="w-5 h-5 shrink-0" />
+                <span>SECURE DECRYPTED SESSION</span>
               </div>
-              <span className="text-xs font-bold text-red-500 bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded-md animate-pulse">
-                Auto-wiping in {viewOnceTimeLeft}s
+              <span className="text-[10px] font-bold text-zinc-500 bg-zinc-900 px-2.5 py-1 rounded-md">
+                Wiping on release
               </span>
-              <button 
-                onClick={() => handleReleaseViewOnce(viewOnceActiveMsg.id)}
-                className="p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
             
             <div className="w-full bg-zinc-950 border border-zinc-900 rounded-3xl p-4 flex items-center justify-center shadow-2xl overflow-hidden min-h-[300px] relative">
-              {viewOnceActiveMsg.fileType.startsWith('image/') && (
-                <div className="relative w-full flex justify-center items-center">
-                  {mediaLoading && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/80">
-                      <div className="w-8 h-8 border-2 border-t-emerald-400 border-zinc-800 rounded-full animate-spin"></div>
-                    </div>
-                  )}
-                  {mediaError ? (
-                    <div className="text-center p-6 text-red-400">
-                      <ShieldAlert className="w-12 h-12 mx-auto mb-2 opacity-80" />
-                      <p className="text-xs font-semibold">Decryption or loading failed for this payload</p>
-                    </div>
-                  ) : (
-                    <img 
-                      src={viewOnceActiveMsg.fileUrl} 
-                      alt="E2EE View Once" 
-                      onClick={() => handleReleaseViewOnce(viewOnceActiveMsg.id)}
-                      onLoad={() => setMediaLoading(false)}
-                      onError={() => {
-                        setMediaLoading(false);
-                        setMediaError(true);
-                      }}
-                      className="max-w-full max-h-[50vh] rounded-lg object-contain cursor-pointer hover:opacity-90 transition-opacity" 
-                    />
-                  )}
+              {/* Dynamic Watermark to deter photo-taking / secondary screen captures */}
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none z-20 opacity-[0.04] overflow-hidden text-zinc-500 font-black text-2xl uppercase tracking-widest text-center select-none rotate-12">
+                <div>
+                  {guestName} • {new Date().toLocaleDateString()} <br />
+                  NexCrypt SECURE VIEW <br />
+                  SCREENSHOT ATTEMPT WILL WIPE DATA
                 </div>
+              </div>
+
+              {/* Secure Media Rendering */}
+              {holdingMsgData.fileType.startsWith('image/') && (
+                <img 
+                  src={holdingMsgData.fileUrl} 
+                  alt="E2EE Decrypted" 
+                  className="max-w-full max-h-[50vh] rounded-lg object-contain select-none pointer-events-none"
+                  onDragStart={(e) => e.preventDefault()}
+                />
               )}
-              {viewOnceActiveMsg.fileType.startsWith('video/') && (
-                <div className="relative w-full flex justify-center items-center">
-                  {mediaLoading && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/80">
-                      <div className="w-8 h-8 border-2 border-t-emerald-400 border-zinc-800 rounded-full animate-spin"></div>
-                    </div>
-                  )}
-                  {mediaError ? (
-                    <div className="text-center p-6 text-red-400">
-                      <ShieldAlert className="w-12 h-12 mx-auto mb-2 opacity-80" />
-                      <p className="text-xs font-semibold">Decryption or loading failed for this payload</p>
-                    </div>
-                  ) : (
-                    <video 
-                      ref={viewOnceMediaRef}
-                      src={viewOnceActiveMsg.fileUrl} 
-                      controls 
-                      autoPlay 
-                      onLoadedData={() => setMediaLoading(false)}
-                      onError={() => {
-                        setMediaLoading(false);
-                        setMediaError(true);
-                      }}
-                      className="max-w-full max-h-[50vh] rounded-lg shadow-md" 
-                    />
-                  )}
-                </div>
+              {holdingMsgData.fileType.startsWith('video/') && (
+                <video 
+                  id={`media-video-${holdingMsgData.id}`}
+                  src={holdingMsgData.fileUrl} 
+                  className="max-w-full max-h-[50vh] rounded-lg shadow-md pointer-events-none"
+                  onEnded={() => handleEndReveal(null, holdingMsgData.id)}
+                  onDragStart={(e) => e.preventDefault()}
+                />
               )}
-              {viewOnceActiveMsg.fileType.startsWith('audio/') && (
-                <VoicePlayer src={viewOnceActiveMsg.fileUrl} duration={viewOnceActiveMsg.duration} />
+              {holdingMsgData.fileType.startsWith('audio/') && (
+                <VoicePlayer 
+                  src={holdingMsgData.fileUrl} 
+                  duration={holdingMsgData.duration} 
+                  autoPlay={true}
+                  onEnded={() => handleEndReveal(null, holdingMsgData.id)}
+                />
               )}
             </div>
 
-            <p className="text-xs text-zinc-500 text-center leading-relaxed max-w-sm">
-              * This media is decrypted dynamically in RAM. Closing or wiping this screen will revoke the browser Blob URL and permanently erase all decrypted bytes.
+            <p className="text-xs text-red-500/80 text-center leading-relaxed max-w-sm font-semibold uppercase tracking-wider animate-pulse">
+              ⚠️ DO NOT SCREENSHOT • WINDOW BLUR OR COPY WILL DESTROY MEDIA
             </p>
-
-            <button
-              onClick={() => handleReleaseViewOnce(viewOnceActiveMsg.id)}
-              className="w-full py-4 bg-red-500 hover:bg-red-400 text-zinc-950 font-extrabold rounded-2xl transition-all shadow-[0_0_20px_rgba(239,68,68,0.3)] flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Trash2 className="w-5 h-5" />
-              <span>WIPE & CLOSE MEDIA ({viewOnceTimeLeft}s remaining)</span>
-            </button>
           </div>
         </div>
       )}
+      </div>
+
+      {/* Fullscreen Block Overlay */}
+      {isFullscreenBlock && (
+        <div 
+          onClick={handleReenterFullscreen}
+          className="fixed inset-0 bg-zinc-950/90 backdrop-blur-3xl z-[9999] flex flex-col items-center justify-center p-6 text-center select-none no-print cursor-pointer"
+        >
+          <ShieldAlert size={64} className="text-emerald-500 mb-6 animate-pulse" />
+          <h1 className="text-3xl font-extrabold text-emerald-400 tracking-tight mb-2">Fullscreen Enforced</h1>
+          <p className="text-zinc-400 text-lg mb-8 max-w-sm">For security, this chat room must be viewed in fullscreen. Click anywhere to re-enter fullscreen.</p>
+        </div>
+      )}
+
+      {/* Temporary Screenshot Blur / Focus Loss Overlay */}
+      {(isShielded || screenshotShieldActive) && !isFullscreenBlock && (
+        <div 
+          className="fixed inset-0 bg-zinc-950/90 backdrop-blur-3xl z-[9999] flex flex-col items-center justify-center p-6 text-center select-none no-print"
+        >
+          <ShieldAlert size={64} className="text-emerald-500 mb-6 animate-pulse" />
+          <h1 className="text-3xl font-extrabold text-emerald-400 tracking-tight mb-2">Screen Shield Active</h1>
+          {screenshotShieldActive ? (
+            <p className="text-zinc-400 text-lg mb-8 max-w-sm">NexCrypt has blurred the screen to block unauthorized capture. Restoring chat in 5 seconds...</p>
+          ) : (
+            <p className="text-zinc-400 text-lg mb-8 max-w-sm">NexCrypt has blurred the screen to block unauthorized capture. Return focus to this window to resume.</p>
+          )}
+        </div>
+      )}
+
     </div>
   );
 }
@@ -1417,37 +2506,13 @@ function normalizeBuffer(samples) {
       max = abs;
     }
   }
-  // Normalize if sound level is above minimum noise floor threshold (0.01)
-  if (max > 0.01) {
-    const scale = 0.9 / max;
+  // Limit boost to 3x and raise noise floor threshold to 0.05 to avoid magnifying background hiss/air
+  if (max > 0.05) {
+    const scale = Math.min(0.9 / max, 3.0);
     for (let i = 0; i < samples.length; i++) {
       samples[i] *= scale;
     }
   }
-}
-
-function downsampleBuffer(buffer, inputSampleRate, outputSampleRate) {
-  if (inputSampleRate === outputSampleRate) {
-    return buffer;
-  }
-  const sampleRateRatio = inputSampleRate / outputSampleRate;
-  const newLength = Math.round(buffer.length / sampleRateRatio);
-  const result = new Float32Array(newLength);
-  let offsetResult = 0;
-  let offsetBuffer = 0;
-  while (offsetResult < result.length) {
-    const nextOffsetBuffer = Math.round((offsetResult + 1) * sampleRateRatio);
-    let accum = 0;
-    let count = 0;
-    for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
-      accum += buffer[i];
-      count++;
-    }
-    result[offsetResult] = count > 0 ? accum / count : 0;
-    offsetResult++;
-    offsetBuffer = nextOffsetBuffer;
-  }
-  return result;
 }
 
 function encodeWAV(samples, sampleRate) {
