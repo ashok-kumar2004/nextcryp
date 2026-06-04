@@ -1015,7 +1015,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
   // Socket Connection
   useEffect(() => {
-    const newSocket = io(window.location.origin);
+    const socketUrl = import.meta.env.VITE_BACKEND_URL || window.location.origin;
+    const newSocket = io(socketUrl);
     
     newSocket.on('connect', async () => {
       newSocket.emit('join-room', { 

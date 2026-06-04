@@ -38,7 +38,8 @@ export default function Room() {
   useEffect(() => {
     const fetchRoom = async () => {
       try {
-        const res = await fetch(`/api/rooms/${roomId}`);
+        const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+        const res = await fetch(`${backendUrl}/api/rooms/${roomId}`);
         if (!res.ok) {
           setErrorStatus('not_found');
           setLoading(false);
@@ -89,7 +90,8 @@ export default function Room() {
     if (!inviteEmail.trim()) return;
     setSendingEmail(true);
     try {
-      const res = await fetch('/api/email', {
+      const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+      const res = await fetch(`${backendUrl}/api/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ emails: inviteEmail, roomId: roomData.id, appUrl: window.location.href }),

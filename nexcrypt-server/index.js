@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -13,9 +14,28 @@ const server = createServer(app);
 const roomParticipants = {};
 const roomVideoParticipants = {};
 
+// Helper to parse allowed origins
+const getAllowedOrigins = () => {
+  const urlEnv = process.env.FRONTEND_URL;
+  if (!urlEnv) return ['http://localhost:5173'];
+  return urlEnv.split(',').map(url => url.trim());
+};
+
+const getPrimaryFrontendUrl = () => {
+  const allowed = getAllowedOrigins();
+  return allowed[0] === '*' ? 'http://localhost:5173' : allowed[0];
+};
+
 // CORS configuration to allow Vite frontend to connect
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173', // Vite default port
+  origin: (origin, callback) => {
+    const allowed = getAllowedOrigins();
+    if (!origin || allowed.includes('*') || allowed.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
   methods: ['GET', 'POST']
 }));
 app.use(express.json());
@@ -120,7 +140,7 @@ app.post('/api/email', async (req, res) => {
     }
 
     const emailList = emails.split(',').map(e => e.trim()).filter(e => e);
-    const roomUrl = `${appUrl || process.env.FRONTEND_URL || 'http://localhost:5173'}/room/${roomId}`;
+    const roomUrl = `${appUrl || getPrimaryFrontendUrl()}/room/${roomId}`;
 
     const info = await transporter.sendMail({
       from: '"NexCrypt Secure Rooms" <noreply@nexcrypt.app>',
@@ -162,7 +182,14 @@ app.post('/api/email', async (req, res) => {
 
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin: (origin, callback) => {
+      const allowed = getAllowedOrigins();
+      if (!origin || allowed.includes('*') || allowed.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
     methods: ["GET", "POST"]
   }
 });

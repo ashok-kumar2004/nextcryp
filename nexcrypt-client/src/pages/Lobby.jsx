@@ -97,7 +97,8 @@ const Lobby = () => {
       let finalExpiry = parseInt(createRoom.expiryTime, 10);
       if (isNaN(finalExpiry) || finalExpiry < 1) finalExpiry = 60;
 
-      const res = await fetch('/api/rooms', {
+      const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+      const res = await fetch(`${backendUrl}/api/rooms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -124,7 +125,8 @@ const Lobby = () => {
 
         // If emails list is populated, send email invites to all
         if (emailsList.length > 0) {
-          await fetch('/api/email', {
+          const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+          await fetch(`${backendUrl}/api/email`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
