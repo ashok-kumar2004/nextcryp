@@ -26,14 +26,32 @@ const getPrimaryFrontendUrl = () => {
   return allowed[0] === '*' ? 'http://localhost:5173' : allowed[0];
 };
 
+// Check if origin matches allowed patterns
+const isOriginAllowed = (origin) => {
+  if (!origin) return true;
+  const allowed = getAllowedOrigins();
+  if (allowed.includes('*') || allowed.includes(origin)) return true;
+  
+  // Allow all Vercel deployment preview links for this project
+  try {
+    const url = new URL(origin);
+    if (url.hostname.endsWith('.vercel.app') && url.hostname.includes('nextcryp')) {
+      return true;
+    }
+  } catch (e) {
+    // Ignore invalid URLs
+  }
+  
+  return false;
+};
+
 // CORS configuration to allow Vite frontend to connect
 app.use(cors({
   origin: (origin, callback) => {
-    const allowed = getAllowedOrigins();
-    if (!origin || allowed.includes('*') || allowed.includes(origin)) {
+    if (isOriginAllowed(origin)) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'));
+      callback(null, false);
     }
   },
   methods: ['GET', 'POST']
@@ -183,11 +201,10 @@ app.post('/api/email', async (req, res) => {
 const io = new Server(server, {
   cors: {
     origin: (origin, callback) => {
-      const allowed = getAllowedOrigins();
-      if (!origin || allowed.includes('*') || allowed.includes(origin)) {
+      if (isOriginAllowed(origin)) {
         callback(null, true);
       } else {
-        callback(new Error('Not allowed by CORS'));
+        callback(null, false);
       }
     },
     methods: ["GET", "POST"]
