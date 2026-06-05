@@ -901,27 +901,40 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
     // 2. Track handler
     pc.ontrack = (event) => {
-      let remoteStream = event.streams[0];
-      if (!remoteStream) {
-        remoteStream = new MediaStream();
-        remoteStream.addTrack(event.track);
-      }
-      console.log(`[WebRTC] Received track: ${event.track.kind} in stream ${remoteStream.id} from ${peerName}`);
+      console.log(`[WebRTC] Received track: ${event.track.kind} from ${peerName}`);
       
       setRemoteStreams(prev => {
-        const exists = prev.find(s => s.streamId === remoteStream.id);
-        if (exists) return [...prev]; // Return new array reference to force re-render/remount
+        const existing = prev.find(s => s.peerId === peerId);
+        if (existing) {
+          // Add track to the existing stream for this peer
+          if (!existing.stream.getTracks().includes(event.track)) {
+             existing.stream.addTrack(event.track);
+          }
+          // Return new array and new MediaStream reference to force React re-render
+          return prev.map(s => s.peerId === peerId ? { ...s, stream: new MediaStream(existing.stream.getTracks()) } : s);
+        }
         
+        const newStream = event.streams[0] || new MediaStream([event.track]);
         return [...prev, {
           peerId,
           peerName,
-          streamId: remoteStream.id,
-          stream: remoteStream
+          streamId: newStream.id,
+          stream: newStream
         }];
       });
 
       event.track.onended = () => {
-        setRemoteStreams(prev => prev.filter(s => s.streamId !== remoteStream.id));
+        setRemoteStreams(prev => {
+          const existing = prev.find(s => s.peerId === peerId);
+          if (existing) {
+             const newTracks = existing.stream.getTracks().filter(t => t !== event.track);
+             if (newTracks.length === 0) {
+                 return prev.filter(s => s.peerId !== peerId);
+             }
+             return prev.map(s => s.peerId === peerId ? { ...s, stream: new MediaStream(newTracks) } : s);
+          }
+          return prev;
+        });
       };
     };
 
@@ -940,10 +953,12 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     };
 
     // 3. Polite/Impolite renegotiation handler
+    let initialNegotiationBypassed = false;
     pc.onnegotiationneeded = async () => {
       // Only initiate negotiation if we are the Offerer OR if the connection is already established
-      if (!isOfferer && !pc.remoteDescription) {
+      if (!isOfferer && !initialNegotiationBypassed) {
         console.log(`[WebRTC] Answerer bypassing initial onnegotiationneeded for ${peerId}`);
+        initialNegotiationBypassed = true;
         return;
       }
       try {
