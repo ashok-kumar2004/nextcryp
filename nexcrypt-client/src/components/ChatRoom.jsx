@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
+import freeice from 'freeice';
 import { Shield, Clock, Users, Send, Smile, Info, Check, CheckCheck, X, Paperclip, Mic, Square, Eye, EyeOff, Lock, Trash2, ArrowLeft, ShieldAlert, Volume2, VolumeX, Maximize2, Minimize2, Video, VideoOff, MicOff, Monitor, MonitorOff, Phone, PhoneOff, Menu, Pin, Download, MessageSquare, MessageSquareOff } from 'lucide-react';
 import Picker from 'emoji-picker-react';
 import { 
@@ -870,6 +871,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
     const pc = new RTCPeerConnection({
       iceServers: [
+        ...freeice(),
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun2.l.google.com:19302' },
@@ -884,9 +886,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           username: turnUser,
           credential: turnPassword
         }
-      ],
-      bundlePolicy: 'max-bundle',
-      rtcpMuxPolicy: 'require'
+      ]
     });
 
     peerConnectionsRef.current[peerId] = pc;
