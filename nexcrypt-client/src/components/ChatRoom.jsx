@@ -857,7 +857,14 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     }
     delete iceCandidatesQueueRef.current[peerId];
     
-    const turnUrl = import.meta.env.VITE_TURN_URL || 'turn:openrelay.metered.ca:443';
+    const turnUrls = import.meta.env.VITE_TURN_URL 
+      ? import.meta.env.VITE_TURN_URL.split(',').map(u => u.trim()) 
+      : [
+          'turn:openrelay.metered.ca:80',
+          'turn:openrelay.metered.ca:443',
+          'turn:openrelay.metered.ca:443?transport=tcp',
+          'turns:openrelay.metered.ca:443?transport=tcp'
+        ];
     const turnUser = import.meta.env.VITE_TURN_USERNAME || 'openrelayproject';
     const turnPassword = import.meta.env.VITE_TURN_PASSWORD || 'openrelayproject';
 
@@ -873,7 +880,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         { urls: 'stun:stun.l.google.com:19305' },
         { urls: 'stun:stun.l.google.com:19307' },
         {
-          urls: turnUrl,
+          urls: turnUrls,
           username: turnUser,
           credential: turnPassword
         }
@@ -1396,7 +1403,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     // WebRTC Signaling listeners
     newSocket.on('video-participants-list', (peers) => {
       if (!inVideoCallRef.current) return;
-      console.log('[WebRTC] Received video participants list:', peers);
+      console.log('[WebRTC] Received video participants list.');
       
       // For each peer currently in the video call, we initiate the connection (we are the Offerer)
       for (const peer of peers) {
