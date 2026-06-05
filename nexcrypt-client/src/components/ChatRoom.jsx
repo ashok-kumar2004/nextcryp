@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
-import { Shield, Clock, Users, Send, Smile, Info, Check, CheckCheck, X, Paperclip, Mic, Square, Eye, EyeOff, Lock, Trash2, ArrowLeft, ShieldAlert, Volume2, VolumeX, Maximize2, Minimize2, Video, VideoOff, MicOff, Monitor, MonitorOff, Phone, PhoneOff } from 'lucide-react';
+import { Shield, Clock, Users, Send, Smile, Info, Check, CheckCheck, X, Paperclip, Mic, Square, Eye, EyeOff, Lock, Trash2, ArrowLeft, ShieldAlert, Volume2, VolumeX, Maximize2, Minimize2, Video, VideoOff, MicOff, Monitor, MonitorOff, Phone, PhoneOff, Menu, Pin, Download, MessageSquare, MessageSquareOff } from 'lucide-react';
 import Picker from 'emoji-picker-react';
 import { 
   encryptText, decryptText, encryptBuffer, decryptBuffer, generateKey,
@@ -153,29 +153,65 @@ function VoicePlayer({ src, duration: propDuration, autoPlay, onEnded }) {
 }
 
 // Custom E2EE Video Card Component
-function VideoCard({ stream, name, isLocal, isMuted, isCameraOff, isScreen }) {
+function VideoCard({ stream, name, isLocal, isMuted, isCameraOff, isScreen, onClick, isPinned }) {
   const videoRef = useRef(null);
 
   useEffect(() => {
     if (videoRef.current && stream) {
       videoRef.current.srcObject = stream;
-      videoRef.current.play().catch(e => console.warn('[WebRTC] Autoplay prevented:', e));
+      
+      const playPromise = videoRef.current.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(error => {
+          console.warn('[WebRTC] Autoplay prevented, waiting for user interaction:', error);
+          
+          const playOnInteraction = () => {
+            if (videoRef.current) {
+              videoRef.current.play()
+                .then(() => {
+                  console.log('[WebRTC] Video playback started on user interaction.');
+                })
+                .catch(e => console.warn('[WebRTC] Video playback retry failed:', e));
+            }
+            window.removeEventListener('click', playOnInteraction);
+            window.removeEventListener('touchstart', playOnInteraction);
+          };
+          
+          window.addEventListener('click', playOnInteraction);
+          window.addEventListener('touchstart', playOnInteraction);
+        });
+      }
     }
   }, [stream, isCameraOff, isScreen]);
 
   return (
-    <div className="relative aspect-video rounded-2xl bg-zinc-900 border border-zinc-800/80 overflow-hidden shadow-lg group">
+    <div 
+      onClick={onClick}
+      className={`relative rounded-2xl bg-zinc-900 border overflow-hidden shadow-lg group transition-all cursor-pointer ${
+        isPinned 
+          ? 'border-emerald-500 ring-2 ring-emerald-500/40 w-full h-full' 
+          : 'aspect-video border-zinc-800/80 hover:border-emerald-500/50 hover:ring-2 hover:ring-emerald-500/20'
+      }`}
+    >
+      {/* Pin Status Badge */}
+      {isPinned && (
+        <div className="absolute top-3 left-3 p-1.5 bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 rounded-md backdrop-blur-sm shadow-sm z-20">
+          <Pin className="w-3.5 h-3.5 fill-current" />
+        </div>
+      )}
+
       {/* Video Element */}
-      {(!isCameraOff || isScreen) ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={isLocal}
-          className="w-full h-full object-cover"
-        />
-      ) : (
-        <div className="w-full h-full flex items-center justify-center bg-zinc-900/60 relative">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={isLocal}
+        className={`w-full h-full animate-fade-in ${isScreen ? 'object-contain bg-zinc-950' : 'object-cover'} ${(!isCameraOff || isScreen) ? 'block' : 'opacity-0 absolute w-px h-px pointer-events-none'}`}
+      />
+
+      {/* Avatar Placeholder */}
+      {(isCameraOff && !isScreen) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-zinc-900/60 z-10">
           <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-emerald-500/20 to-teal-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-lg font-black uppercase tracking-wider animate-pulse">
             {name.substring(0, 2)}
           </div>
@@ -183,7 +219,7 @@ function VideoCard({ stream, name, isLocal, isMuted, isCameraOff, isScreen }) {
       )}
 
       {/* Identity & Status Overlay */}
-      <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-center">
+      <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-center z-10">
         <span className="text-xs font-bold text-zinc-100 truncate max-w-[70%]">
           {name} {isLocal && "(You)"} {isScreen && " (Screen Share)"}
         </span>
@@ -203,7 +239,7 @@ function VideoCard({ stream, name, isLocal, isMuted, isCameraOff, isScreen }) {
       </div>
 
       {/* DTLS-SRTP Security Badge */}
-      <div className="absolute top-3 right-3 px-2 py-1 bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 rounded-md text-[9px] font-black tracking-widest flex items-center gap-1 shadow-sm backdrop-blur-sm">
+      <div className="absolute top-3 right-3 px-2 py-1 bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 rounded-md text-[9px] font-black tracking-widest flex items-center gap-1 shadow-sm backdrop-blur-sm z-10">
         <Shield className="w-2.5 h-2.5" />
         <span>DTLS-SRTP</span>
       </div>
@@ -220,12 +256,28 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [timeLeft, setTimeLeft] = useState(initialTtl);
   const [mentionQuery, setMentionQuery] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [showConfirmDestroy, setShowConfirmDestroy] = useState(false);
+
+  const showToast = (message, type = 'info') => {
+    setToast({ message, type });
+    setTimeout(() => {
+      setToast(prev => {
+        if (prev && prev.message === message) return null;
+        return prev;
+      });
+    }, 4000);
+  };
   const isCreator = !!creatorToken;
   
   // E2EE & Media Sharing States
   const [activeKey, setActiveKey] = useState(decryptionKey || window.location.hash.substring(1) || '');
   const [roomError, setRoomError] = useState(null);
   const [isViewOnce, setIsViewOnce] = useState(false);
+  const [roomLockedState, setRoomLockedState] = useState(roomData?.isLocked || false);
+  const [isFileSending, setIsFileSending] = useState(false);
+  const [pinnedVideoId, setPinnedVideoId] = useState(null);
+  const [lightboxMedia, setLightboxMedia] = useState(null);
   
   // View Once Hold-to-Reveal State
   const [holdingMessageId, setHoldingMessageId] = useState(null);
@@ -253,6 +305,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   const [screenStream, setScreenStream] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState([]); // [{ peerId, peerName, streamId, stream }]
   const [peerMediaStates, setPeerMediaStates] = useState({}); // { [peerId]: { isMuted, isCameraOff, isScreenSharing } }
+  const [isMediaLoading, setIsMediaLoading] = useState(false);
 
   const inVideoCallRef = useRef(inVideoCall);
   useEffect(() => {
@@ -270,6 +323,19 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   useEffect(() => {
     isScreenSharingRef.current = isScreenSharing;
   }, [isScreenSharing]);
+
+  const [showChatPanel, setShowChatPanel] = useState(true);
+  const showChatPanelRef = useRef(showChatPanel);
+  useEffect(() => {
+    showChatPanelRef.current = showChatPanel;
+  }, [showChatPanel]);
+
+  const [unreadCount, setUnreadCount] = useState(0);
+  useEffect(() => {
+    if (showChatPanel) {
+      setUnreadCount(0);
+    }
+  }, [showChatPanel]);
 
   const isMutedRef = useRef(isMuted);
   useEffect(() => {
@@ -426,15 +492,175 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     socketRef.current = socket;
   }, [socket]);
 
+  // Export Session Data
+  const exportSessionData = () => {
+    try {
+      const chatExport = messages.map(msg => {
+        if (msg.isMedia) {
+          return {
+            sender: msg.senderName,
+            timestamp: new Date(msg.timestamp).toISOString(),
+            type: 'media',
+            fileName: msg.fileName,
+            fileType: msg.fileType,
+            isViewOnce: !!msg.isViewOnce,
+            duration: msg.duration || undefined
+          };
+        } else {
+          return {
+            sender: msg.senderName,
+            timestamp: new Date(msg.timestamp).toISOString(),
+            type: 'text',
+            text: msg.text
+          };
+        }
+      });
+
+      const mediaMetadata = messages
+        .filter(msg => msg.isMedia)
+        .map(msg => ({
+          sender: msg.senderName,
+          timestamp: new Date(msg.timestamp).toISOString(),
+          fileName: msg.fileName,
+          fileType: msg.fileType,
+          isViewOnce: !!msg.isViewOnce,
+          duration: msg.duration || undefined
+        }));
+
+      const sessionSummary = {
+        roomName: roomData.name,
+        roomId: roomData.id,
+        exportedBy: guestName,
+        exportedAt: new Date().toISOString(),
+        durationSeconds: initialTtl - timeLeft,
+        timeLeftSeconds: timeLeft,
+        totalMessages: messages.length,
+        textMessagesCount: messages.filter(m => !m.isMedia).length,
+        mediaSharedCount: mediaMetadata.length,
+        participants: Object.values(participants).map(p => p.name)
+      };
+
+      const dataStr = JSON.stringify({
+        sessionSummary,
+        chatExport,
+        mediaMetadata
+      }, null, 2);
+
+      const blob = new Blob([dataStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const linkElement = document.createElement('a');
+      linkElement.href = url;
+      linkElement.download = `nexcrypt-session-${roomData.id}.json`;
+      document.body.appendChild(linkElement);
+      linkElement.click();
+      document.body.removeChild(linkElement);
+      URL.revokeObjectURL(url);
+      console.log('[NexCrypt] Session exported successfully.');
+    } catch (e) {
+      console.error('Failed to export session data:', e);
+    }
+  };
+
+  // Perform Final Cleanup
+  const performFinalCleanup = () => {
+    console.log('[NexCrypt] Initiating complete room cleanup...');
+    
+    // 1. Disconnect socket
+    if (socketRef.current) {
+      try {
+        socketRef.current.disconnect();
+      } catch (e) {
+        console.error('Socket disconnect error:', e);
+      }
+    }
+
+    // 2. Disconnect WebRTC Peers
+    if (peerConnectionsRef.current) {
+      Object.keys(peerConnectionsRef.current).forEach(peerId => {
+        const pc = peerConnectionsRef.current[peerId];
+        if (pc) {
+          try {
+            pc.getSenders().forEach(sender => {
+              if (sender.track) {
+                sender.track.stop();
+              }
+            });
+            pc.close();
+          } catch (e) {
+            console.error('WebRTC peer teardown error:', e);
+          }
+        }
+      });
+      peerConnectionsRef.current = {};
+    }
+
+    // Stop local video and screen tracks
+    if (localStreamRef.current) {
+      try {
+        localStreamRef.current.getTracks().forEach(track => track.stop());
+      } catch (e) {}
+      localStreamRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      try {
+        screenStreamRef.current.getTracks().forEach(track => track.stop());
+      } catch (e) {}
+      screenStreamRef.current = null;
+    }
+
+    // 3. Clear states
+    setMessages([]);
+    setParticipants({});
+    setTypingUsers({});
+    setRemoteStreams([]);
+    setPeerMediaStates({});
+    setLocalStream(null);
+
+    // 4. Overwrite encryption keys
+    setActiveKey('');
+    if (activeKeyRef) {
+      activeKeyRef.current = '';
+    }
+    if (rsaKeyPairRef) {
+      rsaKeyPairRef.current = null;
+    }
+
+    // 5. Revoke Object URLs
+    if (objectUrlsRef.current) {
+      objectUrlsRef.current.forEach(url => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch (e) {}
+      });
+      objectUrlsRef.current = [];
+    }
+
+    // Clean up audio contexts & recorders
+    if (audioContextRef.current) {
+      try {
+        audioContextRef.current.close();
+      } catch (e) {}
+      audioContextRef.current = null;
+    }
+    audioBuffersRef.current = [];
+    recordingChunksRef.current = [];
+    incomingFilesRef.current = {};
+
+    // Clear hash
+    try {
+      window.location.hash = '';
+    } catch (e) {}
+
+    console.log('[NexCrypt] Room data and encryption keys wiped successfully.');
+  };
+
   // Expiry Timer
   useEffect(() => {
     const interval = setInterval(() => {
       setTimeLeft(prev => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (socketRef.current) {
-            try { socketRef.current.disconnect(); } catch (e) {}
-          }
+          performFinalCleanup();
           return 0;
         }
         return prev - 1;
@@ -443,18 +669,27 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     return () => clearInterval(interval);
   }, []);
 
-  // Cleanup Object URLs on unmount
+  // Cleanup on unmount
   useEffect(() => {
     return () => {
-      objectUrlsRef.current.forEach(url => {
-        try { URL.revokeObjectURL(url); } catch (e) {}
-      });
-      if (audioContextRef.current) {
-        try { audioContextRef.current.close(); } catch (e) {}
-        audioContextRef.current = null;
-      }
+      performFinalCleanup();
     };
   }, []);
+
+  // Auto-pin screen share streams when they arrive (Google Meet style)
+  useEffect(() => {
+    const remoteScreen = remoteStreams.find(s => {
+      const peerState = peerMediaStates[s.peerId] || {};
+      return s.streamId === peerState.screenStreamId || 
+             (s.stream && s.stream.getAudioTracks().length === 0 && s.stream.getVideoTracks().length > 0);
+    });
+    
+    if (remoteScreen) {
+      setPinnedVideoId(remoteScreen.streamId || remoteScreen.peerId);
+    } else if (screenStream) {
+      setPinnedVideoId('local-screen');
+    }
+  }, [remoteStreams, peerMediaStates, screenStream]);
 
   // Global Screen Shield (Anti-Screenshot/Blur for Entire Chat)
   useEffect(() => {
@@ -525,7 +760,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   useEffect(() => {
     const handleCopy = (e) => {
       e.preventDefault();
-      alert("Text copying is disabled in this E2EE session for security reasons.");
+      showToast("Text copying is disabled in this E2EE session for security reasons.", "error");
     };
     document.addEventListener('copy', handleCopy);
     return () => document.removeEventListener('copy', handleCopy);
@@ -598,6 +833,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     }
     delete screenSendersRef.current[peerId];
     delete makingOfferRef.current[peerId];
+    delete iceCandidatesQueueRef.current[peerId];
     
     // Remove all remote streams associated with this peerId
     setRemoteStreams(prev => prev.filter(s => s.peerId !== peerId));
@@ -611,11 +847,36 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   const createPeerConnection = (socketInstance, peerId, peerName, isOfferer) => {
     console.log(`[WebRTC] Creating peer connection for ${peerName} (${peerId}), isOfferer: ${isOfferer}`);
     
+    // Close stale connection if it exists to ensure a clean re-connection state
+    if (peerConnectionsRef.current[peerId]) {
+      console.log(`[WebRTC] Cleaning up stale peer connection for ${peerId}`);
+      try {
+        peerConnectionsRef.current[peerId].close();
+      } catch (e) {}
+      delete peerConnectionsRef.current[peerId];
+    }
+    delete iceCandidatesQueueRef.current[peerId];
+    
+    const turnUrl = import.meta.env.VITE_TURN_URL || 'turn:openrelay.metered.ca:443';
+    const turnUser = import.meta.env.VITE_TURN_USERNAME || 'openrelayproject';
+    const turnPassword = import.meta.env.VITE_TURN_PASSWORD || 'openrelayproject';
+
     const pc = new RTCPeerConnection({
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' }
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.services.mozilla.com:3478' },
+        { urls: 'stun:stun.services.mozilla.com' },
+        { urls: 'stun:global.stun.twilio.com:3478' },
+        { urls: 'stun:stun.stunprotocol.org:3478' },
+        { urls: 'stun:stun.l.google.com:19305' },
+        { urls: 'stun:stun.l.google.com:19307' },
+        {
+          urls: turnUrl,
+          username: turnUser,
+          credential: turnPassword
+        }
       ],
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require'
@@ -707,6 +968,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   };
 
   const joinVideoCall = async (startVideo = true) => {
+    setIsMediaLoading(true);
     try {
       console.log(`[WebRTC] Requesting media access. Video: ${startVideo}...`);
       const constraints = {
@@ -744,6 +1006,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
       localStreamRef.current = stream;
       setLocalStream(stream);
+      refreshAudioDevices();
       setInVideoCall(true);
       inVideoCallRef.current = true; // Synchronously set ref to avoid race condition on signaling
       setIsMuted(false);
@@ -763,6 +1026,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       }
     } catch (err) {
       console.error('[WebRTC] Failed to acquire user media:', err);
+    } finally {
+      setIsMediaLoading(false);
     }
   };
 
@@ -795,6 +1060,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     setIsScreenSharing(false);
     setRemoteStreams([]);
     setPeerMediaStates({});
+    setPinnedVideoId(null);
 
     if (socket) {
       socket.emit('leave-video', { roomId: roomData.id });
@@ -830,10 +1096,15 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       
       // If we don't have a video track (e.g. joined as audio-only), we need to acquire it
       if (!videoTrack) {
+        setIsMediaLoading(true);
         try {
           console.log('[WebRTC] Acquiring video track for camera toggle...');
           const tempStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: 640, height: 480, frameRate: 24 }
+            video: {
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              frameRate: { ideal: 24 }
+            }
           });
           const newVideoTrack = tempStream.getVideoTracks()[0];
           
@@ -863,21 +1134,44 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           return;
         } catch (e) {
           console.error('[WebRTC] Failed to acquire video track:', e);
-          alert('Could not access your camera.');
+          showToast('Could not access your camera.', 'error');
           return;
+        } finally {
+          setIsMediaLoading(false);
         }
       }
       
-      videoTrack.enabled = !videoTrack.enabled;
-      const newCameraOff = !videoTrack.enabled;
-      setIsCameraOff(newCameraOff);
+      // Stop the hardware camera track and release it
+      try {
+        videoTrack.stop();
+      } catch (err) {
+        console.error('[WebRTC] Error stopping video track:', err);
+      }
+      localStreamRef.current.removeTrack(videoTrack);
+      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+
+      // Remove the video track sender from all active peer connections to stop streaming to peers
+      Object.keys(peerConnectionsRef.current).forEach(peerId => {
+        const pc = peerConnectionsRef.current[peerId];
+        const senders = pc.getSenders();
+        const videoSender = senders.find(s => s.track && s.track.kind === 'video' && s.track !== screenStreamRef.current?.getVideoTracks()[0]);
+        if (videoSender) {
+          try {
+            pc.removeTrack(videoSender);
+          } catch (e) {
+            console.error(`[WebRTC] Failed to remove track for peer ${peerId}:`, e);
+          }
+        }
+      });
+
+      setIsCameraOff(true);
       
       if (socket) {
         socket.emit('video-media-state', {
           roomId: roomData.id,
           mediaState: {
             isMuted,
-            isCameraOff: newCameraOff,
+            isCameraOff: true,
             isScreenSharing,
             screenStreamId: screenStreamRef.current ? screenStreamRef.current.id : null
           }
@@ -890,28 +1184,35 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     if (isScreenSharing) {
       stopScreenShare();
     } else {
+      setIsMediaLoading(true);
       try {
         console.log('[WebRTC] Requesting screen sharing...');
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
-          audio: false
+          audio: true
         });
 
         screenStreamRef.current = stream;
         setScreenStream(stream);
         setIsScreenSharing(true);
 
-        const screenTrack = stream.getVideoTracks()[0];
-        screenTrack.onended = () => {
-          stopScreenShare();
-        };
+        const screenTracks = stream.getTracks();
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            stopScreenShare();
+          };
+        }
 
-        // Add track to all active peer connections
+        // Add tracks to all active peer connections
         Object.keys(peerConnectionsRef.current).forEach(peerId => {
           const pc = peerConnectionsRef.current[peerId];
-          const sender = pc.addTrack(screenTrack, stream);
           if (!screenSendersRef.current[peerId]) screenSendersRef.current[peerId] = [];
-          screenSendersRef.current[peerId].push(sender);
+          
+          screenTracks.forEach(track => {
+            const sender = pc.addTrack(track, stream);
+            screenSendersRef.current[peerId].push(sender);
+          });
         });
 
         if (socket) {
@@ -927,6 +1228,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         }
       } catch (err) {
         console.error('[WebRTC] Failed to start screen sharing:', err);
+      } finally {
+        setIsMediaLoading(false);
       }
     }
   };
@@ -1021,7 +1324,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     newSocket.on('connect', async () => {
       newSocket.emit('join-room', { 
         roomId: roomData.id, 
-        participantName: guestName 
+        participantName: guestName,
+        creatorToken: isCreator ? creatorToken : ''
       });
 
       // If we don't have the room key yet, start RSA key exchange handshake
@@ -1197,6 +1501,9 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       try {
         const decryptedText = await decryptText(msg.ciphertext, msg.iv, activeKeyRef.current);
         setMessages(prev => [...prev, { ...msg, text: decryptedText }]);
+        if (inVideoCallRef.current && !showChatPanelRef.current) {
+          setUnreadCount(prev => prev + 1);
+        }
         playNotificationSound();
         newSocket.emit('mark-read', { roomId: roomData.id, messageId: msg.id, readerId: newSocket.id });
       } catch (err) {
@@ -1248,6 +1555,9 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           };
           
           setMessages(prev => [...prev, fileMsg]);
+          if (inVideoCallRef.current && !showChatPanelRef.current) {
+            setUnreadCount(prev => prev + 1);
+          }
           playNotificationSound();
           newSocket.emit('mark-read', { roomId: roomData.id, messageId: incoming.meta.id, readerId: newSocket.id });
         } catch (e) {
@@ -1310,7 +1620,12 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     });
 
     newSocket.on('room-destroyed', () => {
+      performFinalCleanup();
       setRoomError('This ephemeral room has been manually destroyed by a participant. All cryptographic keys and files have been erased from server memory.');
+    });
+
+    newSocket.on('room-lock-toggled', ({ isLocked }) => {
+      setRoomLockedState(isLocked);
     });
 
     newSocket.on('typing-indicator', ({ id, name, isTyping }) => {
@@ -1415,7 +1730,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
   const sendFile = async (blob, fileName, fileType, duration = null) => {
     if (!socket) return;
-    
+    setIsFileSending(true);
     try {
       const arrayBuffer = await blob.arrayBuffer();
       const encrypted = await encryptBuffer(arrayBuffer, activeKey);
@@ -1479,6 +1794,8 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       setIsViewOnce(false);
     } catch (err) {
       console.error('File sending failed:', err);
+    } finally {
+      setIsFileSending(false);
     }
   };
 
@@ -1486,7 +1803,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
-      alert("File size exceeds 10MB limit.");
+      showToast("File size exceeds 10MB limit.", "error");
       return;
     }
     await sendFile(file, file.name, file.type);
@@ -1525,7 +1842,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
 
       const tracks = stream.getAudioTracks();
       if (tracks.length === 0) {
-        alert("No audio input track found. Please check your microphone connection.");
+        showToast("No audio input track found. Please check your microphone connection.", "error");
         return;
       }
 
@@ -1618,7 +1935,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       delete window.activeAudioProcessor;
       delete window.activeAudioSource;
       delete window.activeAudioContext;
-      alert('Could not access microphone. Please check browser permissions.');
+      showToast('Could not access microphone. Please check browser permissions.', 'error');
     }
   };
 
@@ -1775,10 +2092,19 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
   };
 
   const handleDestroyRoom = () => {
-    if (window.confirm("WARNING: This will instantly destroy this ephemeral room, terminate all socket connections, and permanently wipe all keys and files from server and client memory. Are you sure you want to proceed?")) {
-      if (socket) {
-        socket.emit('destroy-room', { roomId: roomData.id, creatorToken });
-      }
+    setShowConfirmDestroy(true);
+  };
+
+  const confirmDestroyRoom = () => {
+    setShowConfirmDestroy(false);
+    if (socket) {
+      socket.emit('destroy-room', { roomId: roomData.id, creatorToken });
+    }
+  };
+
+  const handleToggleLock = () => {
+    if (socket) {
+      socket.emit('toggle-lock-room', { roomId: roomData.id, creatorToken });
     }
   };
 
@@ -1887,6 +2213,332 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     );
   }
 
+  if (!socket || !activeKey) {
+    return (
+      <div className="fixed inset-0 bg-zinc-950 flex flex-col items-center justify-center text-center p-4">
+        <div className="flex flex-col items-center gap-4 animate-pulse">
+          <div className="w-12 h-12 border-4 border-t-emerald-500 border-zinc-800 rounded-full animate-spin"></div>
+          <p className="text-zinc-400 font-medium tracking-wide">Establishing secure E2EE channel...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const renderChatContent = () => (
+    <>
+      {/* Message View Area */}
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-zinc-950/20 custom-scrollbar flex flex-col">
+        {messages.length === 0 && (
+          <div className="m-auto text-center max-w-sm p-6 bg-zinc-900/30 border border-zinc-900 rounded-2xl">
+            <Info className="w-12 h-12 text-zinc-600 mx-auto mb-4" />
+            <h4 className="font-bold text-zinc-200 mb-1.5">No Encryption History</h4>
+            <p className="text-xs text-zinc-500 leading-relaxed mb-1">
+              This room is end-to-end encrypted. Messages are decoded on-the-fly and never committed to any database disk.
+            </p>
+            <p className="text-[10px] text-emerald-500/60 font-semibold uppercase tracking-wider">
+              Vanish-On-Disconnect Active
+            </p>
+          </div>
+        )}
+
+        {messages.map(msg => {
+          const isMe = socket && msg.senderId === socket.id;
+          const textParts = msg.text ? msg.text.split(/(@[\w\s]+(?=\s|$))/g) : [];
+
+          return (
+            <div 
+              key={msg.id} 
+              className={`flex flex-col animate-fade-in ${isMe ? 'self-end items-end' : 'self-start items-start'} ${
+                inVideoCall ? 'max-w-[90%]' : 'max-w-[85%] sm:max-w-[70%]'
+              }`}
+            >
+              {!isMe && <span className="text-[10px] text-zinc-500 font-bold ml-1 mb-1 tracking-wide">{msg.senderName}</span>}
+              
+              <div className={`p-3.5 rounded-2xl text-sm leading-relaxed relative ${isMe ? 'bg-gradient-to-tr from-emerald-500 to-teal-500 text-zinc-950 rounded-br-none font-medium' : 'bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-bl-none'}`}>
+                {msg.isMedia ? (
+                  msg.isViewOnce ? (
+                    <div className="relative bg-zinc-900/80 border border-zinc-800/60 rounded-2xl p-4 min-w-[240px] flex flex-col items-center justify-center text-center gap-2 shadow-xl select-none">
+                      <EyeOff className="w-8 h-8 text-emerald-400/80 mb-1 animate-pulse" />
+                      <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider">View Once Media</span>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => handleStartReveal(e, msg)}
+                        onPointerUp={(e) => handleEndReveal(e, msg.id)}
+                        onPointerLeave={(e) => handleEndReveal(e, msg.id)}
+                        onPointerCancel={(e) => handleEndReveal(e, msg.id)}
+                        onContextMenu={(e) => e.preventDefault()}
+                        className="mt-2 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 text-xs font-black rounded-xl transition-all cursor-pointer shadow-md select-none touch-none active:scale-95 uppercase tracking-wider flex items-center gap-1.5"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Hold to Reveal</span>
+                      </button>
+                      <span className="text-[9px] text-zinc-500 mt-1">Self-destructs on release or timeout</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {msg.fileType.startsWith('image/') && (
+                        <img 
+                          src={msg.fileUrl} 
+                          alt="E2EE Payload" 
+                          onClick={() => setLightboxMedia(msg)}
+                          className="max-w-full max-h-60 rounded-lg object-contain shadow-md cursor-pointer hover:opacity-90 active:scale-[0.99] transition-all" 
+                        />
+                      )}
+                      {msg.fileType.startsWith('video/') && (
+                        <div 
+                          onClick={() => setLightboxMedia(msg)}
+                          className="relative rounded-lg overflow-hidden cursor-pointer max-w-full max-h-60 shadow-md group border border-zinc-800"
+                        >
+                          <video src={msg.fileUrl} className="w-full max-h-60 object-contain pointer-events-none" />
+                          <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <div className="p-3 bg-zinc-950/60 rounded-full border border-zinc-700/50 text-white shadow-lg">
+                              <Video className="w-6 h-6 animate-pulse" />
+                            </div>
+                          </div>
+                          <div className="absolute bottom-2 right-2 bg-zinc-950/70 text-zinc-300 text-[10px] font-bold px-1.5 py-0.5 rounded border border-zinc-805">
+                            Click to play
+                          </div>
+                        </div>
+                      )}
+                      {msg.fileType.startsWith('audio/') && (
+                        <VoicePlayer src={msg.fileUrl} duration={msg.duration} />
+                      )}
+                      {!msg.fileType.startsWith('image/') && !msg.fileType.startsWith('video/') && !msg.fileType.startsWith('audio/') && (
+                        <div className="flex items-center gap-2 p-2.5 bg-zinc-950/40 border border-zinc-800/80 rounded-xl max-w-xs select-none">
+                          <Paperclip className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span className="text-xs text-zinc-300 truncate font-semibold" title={msg.fileName}>{msg.fileName}</span>
+                        </div>
+                      )}
+                      <div className="text-[10px] text-zinc-500 font-bold mt-1 tracking-wider uppercase flex items-center gap-1 select-none">
+                        <Lock className="w-3 h-3 text-emerald-500" />
+                        <span>Encrypted Payload • Save Disabled</span>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  textParts.map((part, i) => 
+                    part.startsWith('@') ? <span key={i} className="bg-zinc-950/20 text-zinc-950 px-1 py-0.5 rounded font-bold">{part}</span> : part
+                  )
+                )}
+              </div>
+              
+              {/* Reactions */}
+              {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                <div className="flex gap-1 mt-1 z-10">
+                  {Object.entries(msg.reactions).map(([emoji, count]) => (
+                    <span key={emoji} className="text-[10px] px-2 py-0.5 bg-zinc-900 border border-zinc-800 text-zinc-300 rounded-full flex items-center gap-1 font-semibold">
+                      <span>{emoji}</span>
+                      <span>{count}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 mt-1.5 text-[10px] text-zinc-500 font-bold px-1">
+                <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                {isMe && (
+                  <span className="flex shrink-0">
+                    {msg.readBy?.length > 0 ? <CheckCheck className="w-3.5 h-3.5 text-emerald-400" /> : <Check className="w-3.5 h-3.5" />}
+                  </span>
+                )}
+                {!isMe && (
+                  <button 
+                    onClick={() => handleReaction(msg.id, '👍')}
+                    className="opacity-0 group-hover:opacity-100 hover:text-zinc-300 text-[10px] transition-opacity cursor-pointer flex items-center shrink-0"
+                  >
+                    👍
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        
+        <div className="h-4 flex items-center">
+          {Object.values(typingUsers).length > 0 && (
+            <span className="text-xs text-emerald-400 font-medium italic animate-pulse">
+              {Object.values(typingUsers).join(', ')} {Object.values(typingUsers).length === 1 ? 'is' : 'are'} typing...
+            </span>
+          )}
+        </div>
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Chat Input Toolbar */}
+      <div className="p-4 border-t border-zinc-900 bg-zinc-900/20 backdrop-blur-xl shrink-0 relative">
+        {/* Mentions Popover */}
+        {mentionQuery !== null && mentionResults.length > 0 && (
+          <div className="absolute bottom-full left-4 mb-2 w-64 max-h-48 overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl z-30 divide-y divide-zinc-800/40">
+            {mentionResults.map(p => (
+              <div 
+                key={p.name} 
+                onClick={() => handleMentionSelect(p.name)}
+                className="px-4 py-3 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 cursor-pointer transition-colors"
+              >
+                {p.name}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Emoji Picker Popover */}
+        {showEmojiPicker && (
+          <div className="absolute bottom-full left-4 mb-2 z-40 bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
+            <div className="bg-zinc-950/60 p-2 flex justify-between items-center border-b border-zinc-800">
+              <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider pl-1">Insert Emoji</span>
+              <button onClick={() => setShowEmojiPicker(false)} className="p-1 hover:bg-zinc-800 rounded text-zinc-400 transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <Picker onEmojiClick={onEmojiClick} theme="dark" />
+          </div>
+        )}
+
+        {/* Toolbar Form */}
+        <div className={`flex gap-2.5 bg-zinc-900/60 border border-zinc-800/60 px-3 py-2.5 rounded-2xl max-w-full items-stretch ${
+          inVideoCall ? 'flex-col' : 'flex-col sm:flex-row sm:items-center'
+        }`}>
+          {isRecording ? (
+            <div className="flex-1 flex items-center justify-between px-3 py-1 bg-zinc-950/40 border border-zinc-800 rounded-full w-full">
+              <div className="flex items-center gap-3">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>
+                </span>
+                <span className="text-xs font-semibold text-zinc-300 tracking-wide">Recording Voice note ({formatRecordingTime(recordingTime)})</span>
+                
+                {/* Dynamic Voice Level Visualizer */}
+                <div className="flex items-center gap-0.5 h-3.5 pl-1.5 border-l border-zinc-800">
+                  {[1, 2, 3, 4, 5].map((i) => {
+                    const heightFactor = Math.max(15, Math.min(100, micLevel * (1 - Math.abs(3 - i) * 0.15)));
+                    return (
+                      <div 
+                        key={i} 
+                        className="w-0.5 bg-red-500 rounded-full transition-all duration-75"
+                        style={{ height: `${heightFactor}%` }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={cancelRecording} className="text-xs text-zinc-400 hover:text-red-400 font-bold px-2 py-1 rounded">
+                  Cancel
+                </button>
+                <button 
+                  type="button" 
+                  onClick={stopRecording} 
+                  className="bg-red-500 hover:bg-red-400 text-zinc-950 font-bold text-xs px-3 py-1.5 rounded-full flex items-center gap-1 transition-all shadow-[0_0_10px_rgba(239,68,68,0.3)] cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5" fill="currentColor" />
+                  <span>Stop</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Media Actions Group (Emoji, Attach, Voice Recorder, Select Mic) */}
+              <div className={`flex items-center gap-1.5 shrink-0 justify-start ${
+                inVideoCall ? 'w-full order-2' : 'w-full sm:w-auto order-2 sm:order-1'
+              }`}>
+                <button 
+                  type="button" 
+                  onClick={() => setShowEmojiPicker(!showEmojiPicker)} 
+                  disabled={isFileSending}
+                  className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Smile className="w-5 h-5" />
+                </button>
+                
+                <button 
+                  type="button" 
+                  onClick={() => fileInputRef.current?.click()} 
+                  disabled={isFileSending}
+                  className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Paperclip className="w-5 h-5" />
+                </button>
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  className="hidden" 
+                  onChange={handleFileChange}
+                  accept="image/*,video/*,audio/*"
+                />
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button 
+                    type="button" 
+                    onClick={startRecording} 
+                    disabled={isFileSending}
+                    className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                    title="Record voice note"
+                  >
+                    <Mic className="w-5 h-5" />
+                  </button>
+
+                  {audioDevices.length >= 1 && (
+                    <select
+                      value={selectedDeviceId}
+                      onChange={(e) => setSelectedDeviceId(e.target.value)}
+                      disabled={isFileSending}
+                      className="bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-semibold rounded-lg px-1.5 py-1 max-w-[110px] outline-none hover:bg-zinc-750 transition-all cursor-pointer truncate disabled:opacity-30 disabled:cursor-not-allowed"
+                      title="Select microphone device"
+                    >
+                      {audioDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || `Mic ${d.deviceId.slice(0, 5)}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              {/* Form (Input box + view once + send button) */}
+              <form onSubmit={handleSendMessage} className={`flex items-center gap-2 overflow-hidden ${
+                inVideoCall ? 'w-full order-1' : 'w-full sm:flex-1 order-1 sm:order-2'
+              }`}>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  className="flex-1 bg-transparent border-none outline-none text-sm text-zinc-200 px-2 py-1 placeholder-zinc-500 min-w-0 disabled:opacity-50"
+                  placeholder={isFileSending ? "Encrypting and uploading media..." : "Type an encrypted message..."}
+                  value={messageInput}
+                  onChange={handleInputChange}
+                  disabled={isFileSending}
+                />
+
+                {/* View Once Icon Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setIsViewOnce(prev => !prev)}
+                  disabled={isFileSending}
+                  className={`p-2 rounded-xl transition-all border shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${isViewOnce ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-[0_0_8px_rgba(16,185,129,0.2)]' : 'text-zinc-500 border-transparent hover:text-zinc-300'}`}
+                  title={isViewOnce ? 'View once active' : 'View once inactive'}
+                >
+                  {isViewOnce ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+
+                <button 
+                  type="submit" 
+                  className="p-2.5 bg-gradient-to-tr from-emerald-500 to-teal-500 hover:scale-105 active:scale-95 text-zinc-950 rounded-xl transition-all shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.3)] disabled:opacity-50 disabled:hover:scale-100 disabled:shadow-none cursor-pointer"
+                  disabled={!messageInput.trim() || isFileSending}
+                >
+                  {isFileSending ? (
+                    <div className="w-4 h-4 border-2 border-t-transparent border-zinc-950 rounded-full animate-spin"></div>
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+
   const holdingMsgData = messages.find(m => m.id === holdingMessageId);
 
   return (
@@ -1930,15 +2582,39 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
         
         <div className="p-4 border-t border-zinc-800 bg-zinc-950/40 space-y-2">
           {isCreator && (
-            <button 
-              type="button"
-              onClick={handleDestroyRoom} 
-              className="w-full py-3 bg-red-950/20 hover:bg-red-900/60 border border-red-900/40 hover:border-red-500 text-red-400 hover:text-red-100 font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm cursor-pointer shadow-sm active:scale-95"
-            >
-              <Trash2 className="w-4 h-4 shrink-0" />
-              <span>Self-Destruct Room</span>
-            </button>
+            <>
+              <button 
+                type="button"
+                onClick={handleToggleLock} 
+                className={`w-full py-3 border font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm cursor-pointer shadow-sm active:scale-95 ${
+                  roomLockedState 
+                    ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-400 hover:border-amber-400' 
+                    : 'bg-zinc-850 hover:bg-zinc-800 border-zinc-700 text-zinc-300'
+                }`}
+              >
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>{roomLockedState ? 'Unlock Room' : 'Lock Room'}</span>
+              </button>
+              
+              <button 
+                type="button"
+                onClick={handleDestroyRoom} 
+                className="w-full py-3 bg-red-950/20 hover:bg-red-900/60 border border-red-900/40 hover:border-red-500 text-red-400 hover:text-red-100 font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm cursor-pointer shadow-sm active:scale-95"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>Self-Destruct Room</span>
+              </button>
+            </>
           )}
+          
+          <button 
+            type="button"
+            onClick={exportSessionData} 
+            className="w-full py-3 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 hover:from-emerald-500/20 hover:to-teal-500/20 border border-emerald-500/30 hover:border-emerald-400 text-emerald-400 font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm cursor-pointer active:scale-95 shadow-sm"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Export Session</span>
+          </button>
           
           <button 
             type="button"
@@ -1955,21 +2631,23 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
       <main className="flex-1 flex flex-col overflow-hidden h-full lg:ml-80 bg-zinc-950">
         
         {/* Chat Header */}
-        <header className="p-4 border-b border-zinc-900 bg-zinc-900/40 backdrop-blur-xl flex justify-between items-center shrink-0">
-          <div className="flex items-center gap-3">
+        <header className="p-4 border-b border-zinc-900 bg-zinc-900/40 backdrop-blur-xl flex justify-between items-center shrink-0 gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button 
               onClick={() => setShowSidebar(true)} 
-              className="lg:hidden p-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl transition-colors shrink-0"
+              className="lg:hidden p-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl transition-colors shrink-0 cursor-pointer"
+              title="Open Menu"
             >
-              <Users className="w-5 h-5" />
+              <Menu className="w-5 h-5" />
             </button>
-            <div>
-              <h2 className="font-extrabold text-zinc-100 flex items-center gap-2 tracking-tight text-lg">
-                <Shield className="w-5 h-5 text-emerald-400" />
-                <span>{roomData.name}</span>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-extrabold text-zinc-100 flex items-center gap-1.5 tracking-tight text-sm sm:text-base md:text-lg min-w-0">
+                <Shield className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400 shrink-0" />
+                <span className="truncate block">{roomData.name}</span>
               </h2>
-              <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1 mt-0.5">
-                <Lock className="w-3 h-3" /> E2EE AES-GCM ACTIVE
+              <div className="text-[9px] sm:text-[10px] font-bold text-emerald-400 uppercase tracking-wider sm:tracking-widest flex items-center gap-1 mt-0.5 truncate">
+                <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" /> 
+                <span>E2EE AES-GCM ACTIVE</span>
               </div>
             </div>
           </div>
@@ -1980,18 +2658,28 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
                 <button
                   type="button"
                   onClick={() => joinVideoCall(false)}
-                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+                  disabled={isMediaLoading}
+                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Start Audio Call"
                 >
-                  <Phone className="w-4 h-4" />
+                  {isMediaLoading ? (
+                    <div className="w-4 h-4 border-2 border-t-transparent border-emerald-400 rounded-full animate-spin"></div>
+                  ) : (
+                    <Phone className="w-4 h-4" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => joinVideoCall(true)}
-                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+                  disabled={isMediaLoading}
+                  className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Start Video Call"
                 >
-                  <Video className="w-4 h-4" />
+                  {isMediaLoading ? (
+                    <div className="w-4 h-4 border-2 border-t-transparent border-emerald-400 rounded-full animate-spin"></div>
+                  ) : (
+                    <Video className="w-4 h-4" />
+                  )}
                 </button>
               </>
             )}
@@ -1999,7 +2687,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
+              className="hidden sm:flex p-2 border rounded-full transition-all cursor-pointer items-center justify-center shrink-0 bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20"
               title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -2008,7 +2696,7 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
             <button
               type="button"
               onClick={() => setNotificationsMuted(!notificationsMuted)}
-              className={`p-2 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${notificationsMuted ? 'bg-zinc-900 border-zinc-800 text-zinc-500 hover:text-zinc-300' : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20'}`}
+              className={`hidden sm:flex p-2 border rounded-full transition-all cursor-pointer items-center justify-center shrink-0 ${notificationsMuted ? 'bg-zinc-900 border-zinc-800 text-zinc-500 hover:text-zinc-300' : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20'}`}
               title={notificationsMuted ? "Unmute sounds" : "Mute sounds"}
             >
               {notificationsMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -2021,379 +2709,262 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           </div>
         </header>
 
-        {/* Video Call Conference Panel */}
-        {inVideoCall && (
-          <div className="border-b border-zinc-900 bg-zinc-950/40 p-4 shrink-0 flex flex-col gap-4">
-            {/* Video Streams Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[360px] overflow-y-auto custom-scrollbar p-1">
-              {/* Local Feed */}
-              {(() => {
-                const localHasVideo = localStream ? localStream.getVideoTracks().length > 0 : false;
-                const localCamOff = isCameraOff || !localHasVideo;
-                const localTracks = localStream ? localStream.getTracks().length : 0;
-                return (
-                  <VideoCard
-                    key={`local-feed-${localTracks}`}
-                    stream={localStream}
-                    name={guestName}
-                    isLocal={true}
-                    isMuted={isMuted}
-                    isCameraOff={localCamOff}
-                    isScreen={false}
-                  />
-                );
-              })()}
-
-              {/* Remote Feeds */}
-              {remoteStreams
-                .filter(s => s.stream && s.stream.getTracks().length > 0)
-                .map((s, idx) => {
-                  const peerState = peerMediaStates[s.peerId] || {};
-                  // Identify screen share using state synchronization or physical track heuristic
-                  const isScreen = s.streamId === peerState.screenStreamId || 
-                                  (s.stream.getAudioTracks().length === 0 && s.stream.getVideoTracks().length > 0);
-                  const remoteHasVideo = s.stream ? s.stream.getVideoTracks().length > 0 : false;
-                  const remoteCamOff = isScreen ? false : (peerState.isCameraOff || !remoteHasVideo);
-                  const trackCount = s.stream ? s.stream.getTracks().length : 0;
-                  
-                  return (
-                    <VideoCard
-                      key={`${s.peerId}-${s.streamId}-${trackCount}`}
-                      stream={s.stream}
-                      name={s.peerName}
-                      isLocal={false}
-                      isMuted={isScreen ? false : peerState.isMuted}
-                      isCameraOff={remoteCamOff}
-                      isScreen={isScreen}
-                    />
-                  );
-                })}
-            </div>
-
-            {/* Video Toolbar controls */}
-            <div className="flex items-center justify-between border-t border-zinc-900/60 pt-3">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
-                <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
-                  P2P MESH ACTIVE • {remoteStreams.length + 1} participant{remoteStreams.length !== 0 ? 's' : ''}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {/* Toggle Microphone */}
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isMuted ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
-                  title={isMuted ? "Unmute Mic" : "Mute Mic"}
-                >
-                  {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                </button>
-
-                {/* Toggle Camera */}
-                <button
-                  type="button"
-                  onClick={toggleCamera}
-                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isCameraOff ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
-                  title={isCameraOff ? "Turn On Camera" : "Turn Off Camera"}
-                >
-                  {isCameraOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                </button>
-
-                {/* Toggle Screen Share */}
-                <button
-                  type="button"
-                  onClick={toggleScreenShare}
-                  className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isScreenSharing ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
-                  title={isScreenSharing ? "Stop Screen Share" : "Share Screen"}
-                >
-                  {isScreenSharing ? <MonitorOff className="w-4 h-4" /> : <Monitor className="w-4 h-4" />}
-                </button>
-
-                {/* Leave Call */}
-                <button
-                  type="button"
-                  onClick={leaveVideoCall}
-                  className="px-4 py-2 bg-red-950/20 hover:bg-red-900/60 border border-red-900/40 hover:border-red-500 text-red-400 hover:text-red-100 font-bold rounded-xl transition-all flex items-center gap-1.5 text-xs uppercase tracking-wider cursor-pointer active:scale-95 shadow-sm"
-                  title="Leave Call"
-                >
-                  <PhoneOff className="w-3.5 h-3.5" />
-                  <span>Leave Call</span>
-                </button>
+        {timeLeft > 0 && timeLeft <= 60 && (
+          <div className="bg-red-950/40 border-b border-red-500/20 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fade-in shrink-0">
+            <div className="flex items-center gap-2.5">
+              <ShieldAlert className="w-5 h-5 text-red-500 animate-pulse shrink-0" />
+              <div className="text-xs sm:text-sm font-bold text-red-400">
+                1-Minute Warning: Ephemeral room expires in <span className="text-white font-mono bg-red-950 border border-red-500/40 px-1.5 py-0.5 rounded text-sm">{formatTimeStr(timeLeft)}</span>. Wiping all keys and messages!
               </div>
             </div>
+            <button
+              onClick={exportSessionData}
+              className="px-3.5 py-1.5 bg-gradient-to-r from-red-500 to-amber-500 hover:from-red-400 hover:to-amber-400 text-zinc-950 font-black text-xs rounded-lg transition-all cursor-pointer shadow-md uppercase tracking-wider flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Session Summary</span>
+            </button>
           </div>
         )}
 
-        {/* Message View Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-zinc-950/20 custom-scrollbar flex flex-col">
-          {messages.length === 0 && (
-            <div className="m-auto text-center max-w-sm p-6 bg-zinc-900/30 border border-zinc-900 rounded-2xl">
-              <Info className="w-12 h-12 text-zinc-600 mx-auto mb-4" />
-              <h4 className="font-bold text-zinc-200 mb-1.5">No Encryption History</h4>
-              <p className="text-xs text-zinc-500 leading-relaxed mb-1">
-                This room is end-to-end encrypted. Messages are decoded on-the-fly and never committed to any database disk.
-              </p>
-              <p className="text-[10px] text-emerald-500/60 font-semibold uppercase tracking-wider">
-                Vanish-On-Disconnect Active
-              </p>
-            </div>
-          )}
-
-          {messages.map(msg => {
-            const isMe = socket && msg.senderId === socket.id;
-            const textParts = msg.text ? msg.text.split(/(@[\w\s]+(?=\s|$))/g) : [];
-
-            return (
-              <div 
-                key={msg.id} 
-                className={`flex flex-col max-w-[85%] sm:max-w-[70%] animate-fade-in ${isMe ? 'self-end items-end' : 'self-start items-start'}`}
-              >
-                {!isMe && <span className="text-[10px] text-zinc-500 font-bold ml-1 mb-1 tracking-wide">{msg.senderName}</span>}
-                
-                <div className={`p-3.5 rounded-2xl text-sm leading-relaxed relative ${isMe ? 'bg-gradient-to-tr from-emerald-500 to-teal-500 text-zinc-950 rounded-br-none font-medium' : 'bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-bl-none'}`}>
-                  {msg.isMedia ? (
-                    msg.isViewOnce ? (
-                      <div className="relative bg-zinc-900/80 border border-zinc-800/60 rounded-2xl p-4 min-w-[240px] flex flex-col items-center justify-center text-center gap-2 shadow-xl select-none">
-                        <EyeOff className="w-8 h-8 text-emerald-400/80 mb-1 animate-pulse" />
-                        <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider">View Once Media</span>
-                        <button
-                          type="button"
-                          onPointerDown={(e) => handleStartReveal(e, msg)}
-                          onPointerUp={(e) => handleEndReveal(e, msg.id)}
-                          onPointerLeave={(e) => handleEndReveal(e, msg.id)}
-                          onPointerCancel={(e) => handleEndReveal(e, msg.id)}
-                          onContextMenu={(e) => e.preventDefault()}
-                          className="mt-2 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 text-xs font-black rounded-xl transition-all cursor-pointer shadow-md select-none touch-none active:scale-95 uppercase tracking-wider flex items-center gap-1.5"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Hold to Reveal</span>
-                        </button>
-                        <span className="text-[9px] text-zinc-500 mt-1">Self-destructs on release or timeout</span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-2">
-                        {msg.fileType.startsWith('image/') && (
-                          <img src={msg.fileUrl} alt="E2EE Payload" className="max-w-full max-h-60 rounded-lg object-contain shadow-md" />
-                        )}
-                        {msg.fileType.startsWith('video/') && (
-                          <video src={msg.fileUrl} controls className="max-w-full max-h-60 rounded-lg shadow-md" />
-                        )}
-                        {msg.fileType.startsWith('audio/') && (
-                          <VoicePlayer src={msg.fileUrl} duration={msg.duration} />
-                        )}
-                        <a 
-                          href={msg.fileUrl} 
-                          download={msg.fileName}
-                          className="text-[10px] font-bold underline opacity-80 mt-1 block tracking-wide text-zinc-300 hover:text-white"
-                        >
-                          Save {msg.fileName}
-                        </a>
-                      </div>
-                    )
-                  ) : (
-                    textParts.map((part, i) => 
-                      part.startsWith('@') ? <span key={i} className="bg-zinc-950/20 text-zinc-950 px-1 py-0.5 rounded font-bold">{part}</span> : part
-                    )
-                  )}
-                </div>
-                
-                {/* Reactions */}
-                {msg.reactions && Object.keys(msg.reactions).length > 0 && (
-                  <div className="flex gap-1 mt-1 z-10">
-                    {Object.entries(msg.reactions).map(([emoji, count]) => (
-                      <span key={emoji} className="text-[10px] px-2 py-0.5 bg-zinc-900 border border-zinc-800 text-zinc-300 rounded-full flex items-center gap-1 font-semibold">
-                        <span>{emoji}</span>
-                        <span>{count}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 mt-1.5 text-[10px] text-zinc-500 font-bold px-1">
-                  <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  {isMe && (
-                    <span className="flex shrink-0">
-                      {msg.readBy?.length > 0 ? <CheckCheck className="w-3.5 h-3.5 text-emerald-400" /> : <Check className="w-3.5 h-3.5" />}
-                    </span>
-                  )}
-                  {!isMe && (
-                    <button 
-                      onClick={() => handleReaction(msg.id, '👍')}
-                      className="opacity-0 group-hover:opacity-100 hover:text-zinc-300 text-[10px] transition-opacity cursor-pointer flex items-center shrink-0"
-                    >
-                      👍
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        {/* Main Content Pane with side-by-side call/chat sidebar */}
+        <div className="flex-1 flex flex-row overflow-hidden relative w-full h-full">
           
-          <div className="h-4 flex items-center">
-            {Object.values(typingUsers).length > 0 && (
-              <span className="text-xs text-emerald-400 font-medium italic animate-pulse">
-                {Object.values(typingUsers).join(', ')} {Object.values(typingUsers).length === 1 ? 'is' : 'are'} typing...
-              </span>
-            )}
-          </div>
-          <div ref={messagesEndRef} />
-        </div>
+          {/* Left/Main content section: video stream or full chat */}
+          <div className="flex-1 flex flex-col overflow-hidden h-full relative">
+            {inVideoCall ? (
+              <div className="flex-1 flex flex-col overflow-hidden p-2.5 sm:p-4 bg-zinc-950">
+                {/* Video Streams Container (takes all available height) */}
+                <div className="flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center">
+                  {(() => {
+                    const localHasVideo = localStream ? localStream.getVideoTracks().length > 0 : false;
+                    const localCamOff = isCameraOff || !localHasVideo;
+                    const localTracks = localStream ? localStream.getTracks().length : 0;
 
-        {/* Chat Input Toolbar */}
-        <div className="p-4 border-t border-zinc-900 bg-zinc-900/20 backdrop-blur-xl shrink-0 relative">
-          
-          {/* Mentions Popover */}
-          {mentionQuery !== null && mentionResults.length > 0 && (
-            <div className="absolute bottom-full left-4 mb-2 w-64 max-h-48 overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl z-30 divide-y divide-zinc-800/40">
-              {mentionResults.map(p => (
-                <div 
-                  key={p.name} 
-                  onClick={() => handleMentionSelect(p.name)}
-                  className="px-4 py-3 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 cursor-pointer transition-colors"
-                >
-                  {p.name}
-                </div>
-              ))}
-            </div>
-          )}
+                    const localFeedObj = {
+                      id: 'local',
+                      stream: localStream,
+                      name: guestName,
+                      isLocal: true,
+                      isMuted: isMuted,
+                      isCameraOff: localCamOff,
+                      isScreen: false,
+                      trackCount: localTracks
+                    };
 
-          {/* Emoji Picker Popover */}
-          {showEmojiPicker && (
-            <div className="absolute bottom-full left-4 mb-2 z-40 bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
-              <div className="bg-zinc-950/60 p-2 flex justify-between items-center border-b border-zinc-800">
-                <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider pl-1">Insert Emoji</span>
-                <button onClick={() => setShowEmojiPicker(false)} className="p-1 hover:bg-zinc-800 rounded text-zinc-400 transition-colors">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <Picker onEmojiClick={onEmojiClick} theme="dark" />
-            </div>
-          )}
+                    const activeRemoteStreams = remoteStreams
+                      .filter(s => s.stream && s.stream.getTracks().length > 0)
+                      .map(s => {
+                        const peerState = peerMediaStates[s.peerId] || {};
+                        const isScreen = s.streamId === peerState.screenStreamId || 
+                                        (s.stream.getAudioTracks().length === 0 && s.stream.getVideoTracks().length > 0);
+                        const remoteHasVideo = s.stream ? s.stream.getVideoTracks().length > 0 : false;
+                        const remoteCamOff = isScreen ? false : (peerState.isCameraOff || !remoteHasVideo);
+                        const trackCount = s.stream ? s.stream.getTracks().length : 0;
+                        return {
+                          id: s.streamId || s.peerId,
+                          stream: s.stream,
+                          name: s.peerName,
+                          isLocal: false,
+                          isMuted: isScreen ? false : peerState.isMuted,
+                          isCameraOff: remoteCamOff,
+                          isScreen: isScreen,
+                          trackCount: trackCount
+                        };
+                      });
 
-          {/* Toolbar Form */}
-          <div className="flex gap-2 items-center bg-zinc-900/60 border border-zinc-800/60 px-3 py-2 rounded-2xl max-w-full">
-            {isRecording ? (
-              <div className="flex-1 flex items-center justify-between px-3 py-1 bg-zinc-950/40 border border-zinc-800 rounded-full">
-                <div className="flex items-center gap-3">
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>
-                  </span>
-                  <span className="text-xs font-semibold text-zinc-300 tracking-wide">Recording Voice note ({formatRecordingTime(recordingTime)})</span>
-                  
-                  {/* Dynamic Voice Level Visualizer */}
-                  <div className="flex items-center gap-0.5 h-3.5 pl-1.5 border-l border-zinc-800">
-                    {[1, 2, 3, 4, 5].map((i) => {
-                      const heightFactor = Math.max(15, Math.min(100, micLevel * (1 - Math.abs(3 - i) * 0.15)));
+                    const localScreenFeedObj = screenStream ? {
+                      id: 'local-screen',
+                      stream: screenStream,
+                      name: `${guestName} (Screen)`,
+                      isLocal: true,
+                      isMuted: true,
+                      isCameraOff: false,
+                      isScreen: true,
+                      trackCount: screenStream.getTracks().length
+                    } : null;
+
+                    const allVideoFeeds = [
+                      localFeedObj,
+                      ...(localScreenFeedObj ? [localScreenFeedObj] : []),
+                      ...activeRemoteStreams
+                    ];
+                    const pinnedFeed = allVideoFeeds.find(f => f.id === pinnedVideoId);
+
+                    // Auto unpin if pinned feed disconnected
+                    if (pinnedVideoId && !pinnedFeed) {
+                      setTimeout(() => setPinnedVideoId(null), 0);
+                    }
+
+                    if (pinnedVideoId && pinnedFeed) {
+                      const otherFeeds = allVideoFeeds.filter(f => f.id !== pinnedVideoId);
                       return (
-                        <div 
-                          key={i} 
-                          className="w-0.5 bg-red-500 rounded-full transition-all duration-75"
-                          style={{ height: `${heightFactor}%` }}
-                        />
+                        <div className="flex flex-col sm:flex-row gap-3 h-full w-full overflow-hidden">
+                          {/* Featured / Pinned Video Area */}
+                          <div className="flex-1 min-w-0 h-full flex items-center justify-center bg-zinc-950/20 border border-zinc-900/60 rounded-2xl overflow-hidden relative p-1">
+                            <VideoCard
+                              key={`${pinnedFeed.id}-${pinnedFeed.trackCount}-pinned`}
+                              stream={pinnedFeed.stream}
+                              name={pinnedFeed.name}
+                              isLocal={pinnedFeed.isLocal}
+                              isMuted={pinnedFeed.isMuted}
+                              isCameraOff={pinnedFeed.isCameraOff}
+                              isScreen={pinnedFeed.isScreen}
+                              onClick={() => setPinnedVideoId(null)}
+                              isPinned={true}
+                            />
+                          </div>
+
+                          {/* Other Videos List Area */}
+                          {otherFeeds.length > 0 && (
+                            <div className="w-full sm:w-60 lg:w-72 shrink-0 flex flex-row sm:flex-col gap-3 overflow-x-auto sm:overflow-y-auto sm:overflow-x-hidden p-1 custom-scrollbar">
+                              {otherFeeds.map((feed) => (
+                                <div key={`${feed.id}-${feed.trackCount}`} className="w-28 sm:w-full shrink-0 aspect-video">
+                                  <VideoCard
+                                    stream={feed.stream}
+                                    name={feed.name}
+                                    isLocal={feed.isLocal}
+                                    isMuted={feed.isMuted}
+                                    isCameraOff={feed.isCameraOff}
+                                    isScreen={feed.isScreen}
+                                    onClick={() => setPinnedVideoId(feed.id)}
+                                    isPinned={false}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       );
-                    })}
-                  </div>
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 w-full h-full overflow-y-auto p-1 custom-scrollbar">
+                        {allVideoFeeds.map((feed) => (
+                          <div key={`${feed.id}-${feed.trackCount}`} className="w-full aspect-video">
+                            <VideoCard
+                              stream={feed.stream}
+                              name={feed.name}
+                              isLocal={feed.isLocal}
+                              isMuted={feed.isMuted}
+                              isCameraOff={feed.isCameraOff}
+                              isScreen={feed.isScreen}
+                              onClick={() => setPinnedVideoId(feed.id)}
+                              isPinned={false}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={cancelRecording} className="text-xs text-zinc-400 hover:text-red-400 font-bold px-2 py-1 rounded">
-                    Cancel
-                  </button>
-                  <button 
-                    type="button" 
-                    onClick={stopRecording} 
-                    className="bg-red-500 hover:bg-red-400 text-zinc-950 font-bold text-xs px-3 py-1.5 rounded-full flex items-center gap-1 transition-all shadow-[0_0_10px_rgba(239,68,68,0.3)]"
-                  >
-                    <Square className="w-2.5 h-2.5" fill="currentColor" />
-                    <span>Stop</span>
-                  </button>
+
+                {/* Video Toolbar controls */}
+                <div className="flex items-center justify-between gap-2 border-t border-zinc-900/60 pt-3 mt-3 shrink-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)] shrink-0" />
+                    <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1 truncate">
+                      <span className="hidden xs:inline">P2P MESH ACTIVE • </span>
+                      <span>{remoteStreams.length + 1} participant{remoteStreams.length !== 0 ? 's' : ''}</span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+                    {/* Toggle Microphone */}
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 ${isMuted ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                      title={isMuted ? "Unmute Mic" : "Mute Mic"}
+                    >
+                      {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    </button>
+
+                    {/* Toggle Camera */}
+                    <button
+                      type="button"
+                      onClick={toggleCamera}
+                      disabled={isMediaLoading}
+                      className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${isCameraOff ? 'bg-red-500/20 border-red-500/35 text-red-400 hover:bg-red-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                      title={isCameraOff ? "Turn On Camera" : "Turn Off Camera"}
+                    >
+                      {isMediaLoading ? (
+                        <div className="w-4 h-4 border-2 border-t-transparent border-zinc-300 rounded-full animate-spin"></div>
+                      ) : isCameraOff ? (
+                        <VideoOff className="w-4 h-4" />
+                      ) : (
+                        <Video className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {/* Toggle Screen Share */}
+                    <button
+                      type="button"
+                      onClick={toggleScreenShare}
+                      disabled={isMediaLoading}
+                      className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${isScreenSharing ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                      title={isScreenSharing ? "Stop Screen Share" : "Share Screen"}
+                    >
+                      {isMediaLoading ? (
+                        <div className="w-4 h-4 border-2 border-t-transparent border-zinc-300 rounded-full animate-spin"></div>
+                      ) : isScreenSharing ? (
+                        <MonitorOff className="w-4 h-4" />
+                      ) : (
+                        <Monitor className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {/* Toggle Chat Panel */}
+                    <button
+                      type="button"
+                      onClick={() => setShowChatPanel(prev => !prev)}
+                      className={`p-2.5 border rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 relative ${showChatPanel ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/30' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-750'}`}
+                      title={showChatPanel ? "Hide Chat" : "Show Chat"}
+                    >
+                      {showChatPanel ? <MessageSquareOff className="w-4 h-4" /> : <MessageSquare className="w-4 h-4" />}
+                      {unreadCount > 0 && !showChatPanel && (
+                        <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center border border-zinc-950 animate-bounce">
+                          {unreadCount}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Leave Call */}
+                    <button
+                      type="button"
+                      onClick={leaveVideoCall}
+                      className="px-2.5 sm:px-4 py-2 bg-red-950/20 hover:bg-red-900/60 border border-red-900/40 hover:border-red-500 text-red-400 hover:text-red-100 font-bold rounded-xl transition-all flex items-center gap-1.5 text-xs uppercase tracking-wider cursor-pointer active:scale-95 shadow-sm"
+                      title="Leave Call"
+                    >
+                      <PhoneOff className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Leave Call</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
-              <>
-                <button 
-                  type="button" 
-                  onClick={() => setShowEmojiPicker(!showEmojiPicker)} 
-                  className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all shrink-0"
-                >
-                  <Smile className="w-5 h-5" />
-                </button>
-                
-                <button 
-                  type="button" 
-                  onClick={() => fileInputRef.current?.click()} 
-                  className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all shrink-0"
-                >
-                  <Paperclip className="w-5 h-5" />
-                </button>
-                <input 
-                  type="file" 
-                  ref={fileInputRef} 
-                  className="hidden" 
-                  onChange={handleFileChange}
-                  accept="image/*,video/*,audio/*"
-                />
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button 
-                    type="button" 
-                    onClick={startRecording} 
-                    className="p-2 hover:bg-zinc-800/80 text-zinc-400 hover:text-zinc-200 rounded-xl transition-all"
-                    title="Record voice note"
-                  >
-                    <Mic className="w-5 h-5" />
-                  </button>
-
-                  {audioDevices.length > 1 && (
-                    <select
-                      value={selectedDeviceId}
-                      onChange={(e) => setSelectedDeviceId(e.target.value)}
-                      className="bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-semibold rounded-lg px-1.5 py-1 max-w-[110px] outline-none hover:bg-zinc-750 transition-all cursor-pointer truncate"
-                      title="Select microphone device"
-                    >
-                      {audioDevices.map(d => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.label || `Mic ${d.deviceId.slice(0, 5)}`}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-
-                <form onSubmit={handleSendMessage} className="flex-1 flex items-center gap-2 overflow-hidden">
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    className="flex-1 bg-transparent border-none outline-none text-sm text-zinc-200 px-2 py-1 placeholder-zinc-500"
-                    placeholder="Type an encrypted message..."
-                    value={messageInput}
-                    onChange={handleInputChange}
-                  />
-
-                  {/* View Once Icon Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setIsViewOnce(prev => !prev)}
-                    className={`p-2 rounded-xl transition-all border shrink-0 ${isViewOnce ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-[0_0_8px_rgba(16,185,129,0.2)]' : 'text-zinc-500 border-transparent hover:text-zinc-300'}`}
-                    title={isViewOnce ? 'View once active' : 'View once inactive'}
-                  >
-                    {isViewOnce ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
-
-                  <button 
-                    type="submit" 
-                    className="p-2.5 bg-gradient-to-tr from-emerald-500 to-teal-500 hover:scale-105 active:scale-95 text-zinc-950 rounded-xl transition-all shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.3)] disabled:opacity-50 disabled:hover:scale-100 disabled:shadow-none"
-                    disabled={!messageInput.trim()}
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </form>
-              </>
+              /* If NOT in video call, show full chat content */
+              renderChatContent()
             )}
           </div>
-        </div>
 
+          {/* Right Section: Sidebar Chat Panel when in video call and chat is toggled ON */}
+          {inVideoCall && showChatPanel && (
+            <div className="w-full sm:w-80 md:w-96 border-l border-zinc-900 bg-zinc-950 flex flex-col h-full shrink-0 z-30 absolute inset-0 sm:relative sm:inset-auto">
+              {/* Chat sidebar header with close button */}
+              <div className="p-4 border-b border-zinc-900 flex justify-between items-center bg-zinc-900/40 shrink-0">
+                <span className="font-bold text-sm text-zinc-200">In-call Messages</span>
+                <button onClick={() => setShowChatPanel(false)} className="p-1 hover:bg-zinc-800 text-zinc-400 rounded transition-colors cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Chat Messages and Input */}
+              {renderChatContent()}
+            </div>
+          )}
+
+        </div>
       </main>
 
       {/* Secure View Once Fullscreen Popup Overlay */}
@@ -2480,6 +3051,107 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
           ) : (
             <p className="text-zinc-400 text-lg mb-8 max-w-sm">NexCrypt has blurred the screen to block unauthorized capture. Return focus to this window to resume.</p>
           )}
+        </div>
+      )}
+
+      {/* Lightbox Media Preview Modal (WhatsApp Style) */}
+      {lightboxMedia && (
+        <div className="fixed inset-0 bg-zinc-950/95 backdrop-blur-md z-[10000] flex flex-col justify-between p-4 sm:p-6 animate-fade-in select-none">
+          
+          {/* Header */}
+          <header className="flex justify-between items-center p-3 bg-zinc-900/30 rounded-2xl border border-zinc-900/60 backdrop-blur-xl shrink-0">
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs text-zinc-400 font-bold uppercase tracking-wider">Shared by {lightboxMedia.senderName}</span>
+              <span className="text-[10px] text-zinc-500 font-semibold mt-0.5">
+                {new Date(lightboxMedia.timestamp).toLocaleString()}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setLightboxMedia(null)}
+                className="p-2.5 bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-red-400 hover:bg-zinc-850 rounded-xl transition-all flex items-center justify-center cursor-pointer"
+                title="Close Preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </header>
+
+          {/* Media Body */}
+          <div className="flex-1 flex items-center justify-center p-4 overflow-hidden relative">
+            {lightboxMedia.fileType.startsWith('image/') ? (
+              <img
+                src={lightboxMedia.fileUrl}
+                alt={lightboxMedia.fileName}
+                className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl animate-zoom-in select-text"
+              />
+            ) : (
+              <video
+                src={lightboxMedia.fileUrl}
+                controls
+                autoPlay
+                className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl animate-zoom-in"
+              />
+            )}
+          </div>
+
+          {/* Footer */}
+          <footer className="text-center p-2 text-xs font-semibold text-zinc-500 truncate max-w-lg mx-auto shrink-0">
+            {lightboxMedia.fileName}
+          </footer>
+        </div>
+      )}
+
+      {/* Toast Notification Overlay */}
+      {toast && (
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[100000] max-w-sm w-[90vw] animate-fade-in select-none">
+          <div className={`p-4 rounded-2xl border backdrop-blur-xl shadow-2xl flex items-start gap-3 ${
+            toast.type === 'success' 
+              ? 'bg-emerald-950/80 border-emerald-500/30 text-emerald-400' 
+              : toast.type === 'error'
+              ? 'bg-red-950/80 border-red-500/30 text-red-400'
+              : 'bg-zinc-900/95 border-zinc-800 text-zinc-200'
+          }`}>
+            <Info className="w-5 h-5 shrink-0 mt-0.5" />
+            <div className="flex-1 text-xs font-bold leading-relaxed tracking-wide">
+              {toast.message}
+            </div>
+            <button 
+              onClick={() => setToast(null)} 
+              className="text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Self-Destruct Confirmation Dialog Modal */}
+      {showConfirmDestroy && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[100000] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-zinc-950 border border-red-500/30 rounded-3xl p-6 shadow-2xl animate-zoom-in relative">
+            <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center mb-4">
+              <ShieldAlert className="w-6 h-6 animate-pulse" />
+            </div>
+            <h3 className="text-lg font-bold text-red-400 mb-2 uppercase tracking-wide">Self-Destruct Room?</h3>
+            <p className="text-xs text-zinc-400 leading-relaxed mb-6">
+              WARNING: This will instantly destroy this ephemeral room, terminate all socket connections, and permanently wipe all keys and files from server and client memory. This action is irreversible.
+            </p>
+            <div className="flex items-center gap-3 justify-end">
+              <button
+                onClick={() => setShowConfirmDestroy(false)}
+                className="px-4 py-2.5 bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-400 hover:text-zinc-200 font-bold text-xs rounded-xl transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDestroyRoom}
+                className="px-5 py-2.5 bg-gradient-to-r from-red-500 to-amber-500 hover:from-red-400 hover:to-amber-400 text-zinc-950 font-black text-xs rounded-xl transition-all cursor-pointer shadow-md uppercase tracking-wider"
+              >
+                Confirm Destruct
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

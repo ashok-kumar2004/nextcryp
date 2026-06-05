@@ -65,7 +65,7 @@ app.use(express.json());
 // 1. Create Room
 app.post('/api/rooms', async (req, res) => {
   try {
-    const { name, description, creator, expiry, capacity } = req.body;
+    const { name, description, creator, expiry, capacity, isOneTime, password } = req.body;
 
     if (!name || !expiry || !capacity || !creator) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -93,7 +93,9 @@ app.post('/api/rooms', async (req, res) => {
       isLocked: false,
       createdAt: Date.now(),
       creatorToken,
-      participants: [] 
+      participants: [],
+      isOneTime: !!isOneTime,
+      password: password || null
     };
 
     await setRoomData(roomId, roomData, roomData.expiryMinutes);
@@ -117,13 +119,54 @@ app.get('/api/rooms/:id', async (req, res) => {
 
     const ttl = await getRoomTTL(roomId);
     const activeParticipants = roomParticipants[roomId] ? Object.values(roomParticipants[roomId]).map(p => p.name) : [];
+    
+    // Sanitize room data to omit the password from the client response
+    const sanitizedRoom = {
+      id: roomData.id,
+      name: roomData.name,
+      description: roomData.description,
+      creator: roomData.creator,
+      capacity: roomData.capacity,
+      expiryMinutes: roomData.expiryMinutes,
+      isLocked: roomData.isLocked,
+      createdAt: roomData.createdAt,
+      hasPassword: !!roomData.password,
+      isOneTime: !!roomData.isOneTime
+    };
+
     res.json({ 
-      roomData, 
+      roomData: sanitizedRoom, 
       ttl: ttl || (roomData.expiryMinutes * 60),
       activeParticipants
     });
   } catch (error) {
     console.error('Error getting room:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// 2.5 Verify Password for Password-Protected Room
+app.post('/api/rooms/:id/verify', async (req, res) => {
+  try {
+    const roomId = req.params.id;
+    const { password } = req.body;
+    const roomData = await getRoomData(roomId);
+    
+    if (!roomData) {
+      return res.status(404).json({ error: 'Room not found or expired' });
+    }
+    
+    if (!roomData.password) {
+      return res.json({ success: true, message: 'No password required' });
+    }
+    
+    if (roomData.password === password) {
+      return res.json({ success: true, message: 'Password verified' });
+    } else {
+      return res.status(401).json({ error: 'Incorrect password' });
+    }
+  } catch (error) {
+    console.error('Error verifying room password:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -142,9 +185,11 @@ app.post('/api/email', async (req, res) => {
       return res.status(404).json({ error: 'Room not found or has expired' });
     }
 
+    const smtpPort = parseInt(process.env.SMTP_PORT || '587');
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-      port: process.env.SMTP_PORT || 587,
+      port: smtpPort,
+      secure: smtpPort === 465,
       auth: {
         user: process.env.SMTP_USER, 
         pass: process.env.SMTP_PASS, 
@@ -158,13 +203,19 @@ app.post('/api/email', async (req, res) => {
     }
 
     const emailList = emails.split(',').map(e => e.trim()).filter(e => e);
-    const roomUrl = `${appUrl || getPrimaryFrontendUrl()}/room/${roomId}`;
+    const roomUrl = appUrl ? appUrl : `${getPrimaryFrontendUrl()}/room/${roomId}`;
+
+    const hasPassword = !!roomData.password;
+    const roomPasswordText = hasPassword ? `\nRoom Password: ${roomData.password}` : '';
+    const roomPasswordHtml = hasPassword ? `
+      <p style="margin: 5px 0; color: #ff9900;"><strong>[ROOM_PASSWORD]:</strong> ${roomData.password}</p>
+    ` : '';
 
     const info = await transporter.sendMail({
       from: '"NexCrypt Secure Rooms" <noreply@nexcrypt.app>',
       to: emailList,
       subject: `[ENCRYPTED_MESSAGE] Invitation to Secure Session: ${roomData.name}`,
-      text: `[SECURE_CHANNEL_INITIATED]\n\nYou have been invited to a secure, temporary communication session.\n\nRoom Name: ${roomData.name}\nExpiry: ${roomData.expiryMinutes} minutes\nJoin Link: ${roomUrl}\n\n[WARNING: This room will self-destruct after expiry.]`,
+      text: `[SECURE_CHANNEL_INITIATED]\n\nYou have been invited to a secure, temporary communication session.\n\nRoom Name: ${roomData.name}\nExpiry: ${roomData.expiryMinutes} minutes${roomPasswordText}\nJoin Link: ${roomUrl}\n\n[WARNING: This room will self-destruct after expiry.]`,
       html: `
         <div style="font-family: 'Courier New', Courier, monospace; max-width: 600px; margin: 0 auto; padding: 25px; background-color: #000000; color: #00ff00; border: 1px solid #333; border-radius: 4px;">
           <h2 style="color: #00ff00; border-bottom: 1px solid #00ff00; padding-bottom: 10px; font-weight: normal;">&gt; SECURE_CHANNEL_INITIATED_</h2>
@@ -173,10 +224,15 @@ app.post('/api/email', async (req, res) => {
             <p style="margin: 5px 0;"><strong>[TARGET_ROOM]:</strong> ${roomData.name}</p>
             <p style="margin: 5px 0;"><strong>[TTL_MINUTES]:</strong> ${roomData.expiryMinutes}</p>
             <p style="margin: 5px 0;"><strong>[STATUS]:</strong> AWAITING_CONNECTION</p>
+            ${roomPasswordHtml}
           </div>
           <p>Click the link below to decrypt and join the session:</p>
           <div style="margin: 30px 0; text-align: center;">
             <a href="${roomUrl}" style="display: inline-block; background-color: #00ff00; color: #000000; padding: 14px 28px; text-decoration: none; font-weight: bold; font-size: 16px;">[ INITIALIZE CONNECTION ]</a>
+          </div>
+          <div style="margin: 25px 0; text-align: center;">
+            <p style="font-size: 11px; color: #00ff00; margin-bottom: 10px;">&gt; SCAN_QR_TO_JOIN_SECURELY:</p>
+            <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=8&data=${encodeURIComponent(roomUrl)}" alt="Scan to Join QR Code" style="border: 4px solid #00ff00; border-radius: 4px; background-color: #ffffff; display: inline-block;" />
           </div>
           <p style="font-size: 11px; color: #555;">> SYSTEM_WARNING: This room and all its data will self-destruct upon expiration. No logs will remain.</p>
         </div>
@@ -216,11 +272,16 @@ const io = new Server(server, {
 io.on('connection', (socket) => {
   console.log(`Socket connected: ${socket.id}`);
 
-  socket.on('join-room', async ({ roomId, participantName }) => {
+  socket.on('join-room', async ({ roomId, participantName, creatorToken }) => {
     try {
       const room = await getRoomData(roomId);
       if (!room) {
         socket.emit('room-error', 'Room not found or expired');
+        return;
+      }
+
+      if (room.isLocked && room.creatorToken !== creatorToken) {
+        socket.emit('room-error', 'This room is locked by the creator.');
         return;
       }
 
@@ -308,6 +369,23 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('toggle-lock-room', async ({ roomId, creatorToken }) => {
+    try {
+      const room = await getRoomData(roomId);
+      if (room && room.creatorToken === creatorToken) {
+        room.isLocked = !room.isLocked;
+        const ttl = await getRoomTTL(roomId);
+        const expiryMinutes = ttl ? Math.ceil(ttl / 60) : room.expiryMinutes;
+        await setRoomData(roomId, room, expiryMinutes);
+        io.to(roomId).emit('room-lock-toggled', { isLocked: room.isLocked });
+      } else {
+        socket.emit('room-error', 'Unauthorized: Only the room creator can lock/unlock this session.');
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  });
+
   // WebRTC Video Conferencing Signaling
   socket.on('join-video', ({ roomId, participantName, mediaState }) => {
     try {
@@ -373,7 +451,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', async () => {
     console.log(`Socket disconnected: ${socket.id}`);
     for (const roomId in roomParticipants) {
       if (roomParticipants[roomId][socket.id]) {
@@ -382,6 +460,18 @@ io.on('connection', (socket) => {
         
         socket.to(roomId).emit('participant-left', { id: socket.id, name: participant.name });
         
+        // Auto-delete the room if it's a one-time room and a guest leaves
+        try {
+          const room = await getRoomData(roomId);
+          if (room && room.isOneTime) {
+            await deleteRoomData(roomId);
+            io.to(roomId).emit('room-destroyed');
+            console.log(`[One-Time] Room ${roomId} destroyed on participant disconnect.`);
+          }
+        } catch (err) {
+          console.error('Error handling one-time room deletion on disconnect:', err);
+        }
+
         if (Object.keys(roomParticipants[roomId]).length === 0) {
           delete roomParticipants[roomId];
         }

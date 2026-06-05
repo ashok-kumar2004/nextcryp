@@ -1,4 +1,5 @@
 import Redis from 'ioredis';
+import { URL } from 'url';
 
 // Singleton for Redis client
 let redisClient = null;
@@ -11,8 +12,30 @@ const timeoutStore = new Map();
 export function getRedis() {
   if (process.env.REDIS_URL) {
     if (!redisClient) {
-      redisClient = new Redis(process.env.REDIS_URL);
-      console.log('Connected to Redis');
+      const url = process.env.REDIS_URL.trim();
+      const options = {};
+      
+      if (url.startsWith('rediss://')) {
+        try {
+          const parsed = new URL(url);
+          options.tls = {
+            servername: parsed.hostname,
+            rejectUnauthorized: false
+          };
+        } catch (e) {
+          console.error('[Redis] Failed to parse REDIS_URL for TLS SNI options:', e.message);
+        }
+      }
+      
+      redisClient = new Redis(url, options);
+      
+      redisClient.on('connect', () => {
+        console.log('[Redis] Connected to Redis successfully');
+      });
+      
+      redisClient.on('error', (err) => {
+        console.error('[Redis] Redis error:', err.message);
+      });
     }
     return redisClient;
   }

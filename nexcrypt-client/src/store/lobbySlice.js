@@ -2,12 +2,16 @@ import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
   createRoom: {
+    roomName: '',
     maxCapacity: 10,
     expiryTime: 60,
     inviteEmail: '',
+    isOneTime: false,
+    password: '',
   },
   joinRoom: {
     roomIdOrLink: '',
+    password: '',
   }
 };
 
