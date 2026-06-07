@@ -222,7 +222,7 @@ app.post('/api/email', async (req, res) => {
     ` : '';
 
     const info = await transporter.sendMail({
-      from: '"NexCrypt Secure Rooms" <noreply@nexcrypt.app>',
+      from: `"NexCrypt Secure Rooms" <${process.env.SMTP_USER || 'noreply@nexcrypt.app'}>`,
       to: emailList,
       subject: `[ENCRYPTED_MESSAGE] Invitation to Secure Session: ${roomData.name}`,
       text: `[SECURE_CHANNEL_INITIATED]\n\nYou have been invited to a secure, temporary communication session.\n\nRoom Name: ${roomData.name}\nExpiry: ${roomData.expiryMinutes} minutes${roomPasswordText}\nJoin Link: ${roomUrl}\n\n[WARNING: This room will self-destruct after expiry.]`,
