@@ -167,6 +167,10 @@ export default function Room() {
 
     setSendingEmail(true);
     setEmailSentSuccess(false);
+    
+    // Copy to clipboard synchronously with the form submit to avoid 'Document not focused' error
+    copyToClipboard(roomUrl).catch(() => {});
+
     try {
       const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
       const res = await fetch(`${backendUrl}/api/email`, {
@@ -183,7 +187,6 @@ export default function Room() {
         showToast('Invitations sent! Invite link copied to clipboard.', 'success');
         setInviteEmail('');
         setEmailSentSuccess(true);
-        copyToClipboard(roomUrl).catch(() => {});
       } else {
         showToast(data.error || 'Failed to send invitations', 'error');
       }
