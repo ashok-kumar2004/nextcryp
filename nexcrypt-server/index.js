@@ -245,7 +245,7 @@ app.post('/api/email', async (req, res) => {
     res.json({ success: true, message: 'Invitations sent successfully' });
   } catch (error) {
     console.error('Email sending error:', error);
-    res.status(500).json({ error: 'Failed to send invitations' });
+    res.status(500).json({ error: `Server Email Error: ${error.message}` });
   }
 });
 
