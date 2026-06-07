@@ -185,16 +185,26 @@ app.post('/api/email', async (req, res) => {
       return res.status(404).json({ error: 'Room not found or has expired' });
     }
 
-    const smtpPort = parseInt(process.env.SMTP_PORT || '587');
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-      port: smtpPort,
-      secure: smtpPort === 465,
-      auth: {
-        user: process.env.SMTP_USER, 
-        pass: process.env.SMTP_PASS, 
-      },
-    });
+    const isGmail = process.env.SMTP_HOST && process.env.SMTP_HOST.includes('gmail.com');
+    const transporter = nodemailer.createTransport(
+      isGmail 
+      ? {
+          service: 'gmail',
+          auth: {
+            user: process.env.SMTP_USER, 
+            pass: process.env.SMTP_PASS, 
+          }
+        }
+      : {
+          host: process.env.SMTP_HOST || 'smtp.ethereal.email',
+          port: parseInt(process.env.SMTP_PORT || '587'),
+          secure: process.env.SMTP_PORT === '465',
+          auth: {
+            user: process.env.SMTP_USER, 
+            pass: process.env.SMTP_PASS, 
+          },
+        }
+    );
 
     if (!process.env.SMTP_USER) {
       const testAccount = await nodemailer.createTestAccount();
