@@ -903,35 +903,37 @@ export default function ChatRoom({ roomData, initialTtl, guestName, decryptionKe
     pc.ontrack = (event) => {
       console.log(`[WebRTC] Received track: ${event.track.kind} from ${peerName}`);
       
+      const incomingStream = event.streams[0] || new MediaStream([event.track]);
+      const streamId = incomingStream.id;
+
       setRemoteStreams(prev => {
-        const existing = prev.find(s => s.peerId === peerId);
+        const existing = prev.find(s => s.streamId === streamId);
         if (existing) {
-          // Add track to the existing stream for this peer
+          // Add track to the existing stream for this peer/streamId
           if (!existing.stream.getTracks().includes(event.track)) {
              existing.stream.addTrack(event.track);
           }
           // Return new array and new MediaStream reference to force React re-render
-          return prev.map(s => s.peerId === peerId ? { ...s, stream: new MediaStream(existing.stream.getTracks()) } : s);
+          return prev.map(s => s.streamId === streamId ? { ...s, stream: new MediaStream(existing.stream.getTracks()) } : s);
         }
         
-        const newStream = event.streams[0] || new MediaStream([event.track]);
         return [...prev, {
           peerId,
           peerName,
-          streamId: newStream.id,
-          stream: newStream
+          streamId: streamId,
+          stream: incomingStream
         }];
       });
 
       event.track.onended = () => {
         setRemoteStreams(prev => {
-          const existing = prev.find(s => s.peerId === peerId);
+          const existing = prev.find(s => s.streamId === streamId);
           if (existing) {
              const newTracks = existing.stream.getTracks().filter(t => t !== event.track);
              if (newTracks.length === 0) {
-                 return prev.filter(s => s.peerId !== peerId);
+                 return prev.filter(s => s.streamId !== streamId);
              }
-             return prev.map(s => s.peerId === peerId ? { ...s, stream: new MediaStream(newTracks) } : s);
+             return prev.map(s => s.streamId === streamId ? { ...s, stream: new MediaStream(newTracks) } : s);
           }
           return prev;
         });
